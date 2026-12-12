@@ -1,11 +1,9 @@
-<div align="center">
+# S AI Pro Max V9
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+V9 keeps the 3 ecosystems x 6 Cloudflare accounts x 6 Workers architecture.
 
-  <h1>Built with AI Studio</h2>
+Each ecosystem still has exactly one IMAGE Worker. The main GLM controller chooses the image mode:
+- STANDARD: FLUX.2 Klein 4B for ordinary/fast images.
+- HIGH_TEXT: FLUX 3 Image Klein for advertisements, posters, banners, typography-heavy and high-resolution image requests.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
-
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+Users never see internal model names. The image Worker performs the final model routing.

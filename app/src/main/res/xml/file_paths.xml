@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="shared_media" path="shared_media/" />
+    <cache-path name="sai_voice" path="sai_voice/" />
+    <files-path name="sai_media" path="sai_media/" />
+    <files-path name="sai_files" path="sai_files/" />
+</paths>

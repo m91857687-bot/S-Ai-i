@@ -1,0 +1,19 @@
+name = "s-ai-e2-orchestrator"
+main = "src/index.ts"
+compatibility_date = "2026-11-29"
+compatibility_flags = ["nodejs_compat"]
+
+[ai]
+binding = "AI"
+
+[vars]
+SUPABASE_URL = ""
+ECOSYSTEM_ID = "2"
+ROLE = "ORCHESTRATOR"
+CHAT_WORKER_URL = ""
+VISION_WORKER_URL = ""
+DOCUMENTS_WORKER_URL = ""
+IMAGE_WORKER_URL = ""
+WHISPER_WORKER_URL = ""
+
+# Secrets: INTERNAL_TOKEN, SUPABASE_SERVER_KEY (preferred) or SUPABASE_SERVICE_ROLE_KEY (legacy)

@@ -1,0 +1,2 @@
+# Next Task — Phase 5
+Continue Phase 5 by expanding local chat persistence to multiple conversations, applying stored theme/language preferences app-wide, and designing cloud sync repositories with offline queue/retry/idempotency/conflict handling. Keep all SQL staged and do not execute migrations. Complete auth lifecycle and secure gateway dependencies without inventing successful backend tests. After all five phases, hand the full project to Google AI Studio for consolidated Gradle, device, integration and security testing/repairs.

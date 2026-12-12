@@ -1,0 +1,129 @@
+name: Android CI & APK Build
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Test & Build APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Ensure Android SDK 36 components
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare signing keystore from base64
+        run: |
+          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Grant execute permission for Gradle wrapper
+        run: chmod +x gradlew
+
+      - name: Run unit and Robolectric tests
+        env:
+          SUPABASE_URL_VAR: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY_VAR: ${{ vars.SUPABASE_ANON_KEY }}
+          S_AI_API_BASE_URL_VAR: ${{ vars.S_AI_API_BASE_URL }}
+        run: |
+          GRADLE_PROPS=()
+          if [ -n "$SUPABASE_URL_VAR" ]; then
+            GRADLE_PROPS+=("-PSUPABASE_URL=$SUPABASE_URL_VAR")
+          fi
+          if [ -n "$SUPABASE_ANON_KEY_VAR" ]; then
+            GRADLE_PROPS+=("-PSUPABASE_ANON_KEY=$SUPABASE_ANON_KEY_VAR")
+          fi
+          if [ -n "$S_AI_API_BASE_URL_VAR" ]; then
+            GRADLE_PROPS+=("-PS_AI_API_BASE_URL=$S_AI_API_BASE_URL_VAR")
+          fi
+          ./gradlew testDebugUnitTest --no-daemon "${GRADLE_PROPS[@]}"
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+
+      - name: Build Debug & Release APKs
+        env:
+          SUPABASE_URL_VAR: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY_VAR: ${{ vars.SUPABASE_ANON_KEY }}
+          S_AI_API_BASE_URL_VAR: ${{ vars.S_AI_API_BASE_URL }}
+        run: |
+          GRADLE_PROPS=()
+          if [ -n "$SUPABASE_URL_VAR" ]; then
+            GRADLE_PROPS+=("-PSUPABASE_URL=$SUPABASE_URL_VAR")
+          fi
+          if [ -n "$SUPABASE_ANON_KEY_VAR" ]; then
+            GRADLE_PROPS+=("-PSUPABASE_ANON_KEY=$SUPABASE_ANON_KEY_VAR")
+          fi
+          if [ -n "$S_AI_API_BASE_URL_VAR" ]; then
+            GRADLE_PROPS+=("-PS_AI_API_BASE_URL=$S_AI_API_BASE_URL_VAR")
+          fi
+          ./gradlew assembleDebug assembleRelease --no-daemon "${GRADLE_PROPS[@]}"
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: S-AI-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: S-AI-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish APKs on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release.apk
+          generate_release_notes: true

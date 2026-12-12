@@ -1,0 +1,13 @@
+name = "s-ai-e1-image"
+main = "src/index.ts"
+compatibility_date = "2026-11-29"
+compatibility_flags = ["nodejs_compat"]
+
+[ai]
+binding = "AI"
+
+[vars]
+ECOSYSTEM_ID = "1"
+ROLE = "IMAGE"
+
+# Secret: wrangler secret put INTERNAL_TOKEN

@@ -1,0 +1,15 @@
+name = "s-ai-router-v6"
+main = "src/index.ts"
+compatibility_date = "2026-11-29"
+compatibility_flags = ["nodejs_compat"]
+
+[ai]
+binding = "AI"
+
+[vars]
+SUPABASE_URL = ""
+ECOSYSTEM_1_ORCHESTRATOR_URL = ""
+ECOSYSTEM_2_ORCHESTRATOR_URL = ""
+ECOSYSTEM_3_ORCHESTRATOR_URL = ""
+
+# Secrets: SUPABASE_SERVER_KEY (preferred) or SUPABASE_SERVICE_ROLE_KEY (legacy), ECOSYSTEM_1_TOKEN, ECOSYSTEM_2_TOKEN, ECOSYSTEM_3_TOKEN

@@ -1,0 +1,11 @@
+{
+  "name": "S AI",
+  "version": "V6",
+  "description": "S AI Android assistant with Google authentication, a three-ecosystem Cloudflare Workers controller architecture, durable Supabase server memory, specialist model routing, and private generated artifact storage.",
+  "majorCapabilities": [
+    "THREE_ECOSYSTEM_CONTROLLER",
+    "SERVER_SIDE_CONVERSATION_MEMORY",
+    "DURABLE_TASK_LINEAGE",
+    "PRIVATE_ARTIFACT_STORAGE"
+  ]
+}

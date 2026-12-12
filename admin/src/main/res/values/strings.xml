@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="admin_app_name">S AI Admin</string>
+    <string name="admin_subtitle">لوحة تحكم المالك الخاصة</string>
+    <string name="admin_owner_only_notice">هذا التطبيق مخصص حصريًا لحساب المالك: %1$s</string>
+    <string name="admin_sign_in_google">تسجيل الدخول بحساب Google المالك</string>
+    <string name="admin_access_denied_title">تم رفض الوصول</string>
+    <string name="admin_access_denied_body">الحساب (%1$s) غير مصرح له بالدخول. هذه اللوحة محصورة بحساب %2$s فقط.</string>
+    <string name="admin_gateway_label">رابط بوابة الإدارة (Router / Worker URL)</string>
+    <string name="admin_gateway_save">حفظ الرابط</string>
+    <string name="admin_tab_overview">الإحصائيات والتوزيع</string>
+    <string name="admin_tab_workers">الووركرات والنماذج</string>
+    <string name="admin_tab_users">الحسابات</string>
+    <string name="admin_refresh">تحديث</string>
+    <string name="admin_sign_out">خروج</string>
+    <string name="admin_total_users">المستخدمون</string>
+    <string name="admin_active_workers">الووركرات النشطة</string>
+    <string name="admin_conversations">المحادثات</string>
+    <string name="admin_requests">الطلبات</string>
+    <string name="admin_messages">الرسائل</string>
+    <string name="admin_ecosystems_title">توزيع المستخدمين على المنظومات الثلاث</string>
+    <string name="admin_ecosystem_item">منظومة %1$d</string>
+    <string name="admin_distribution_title">إعدادات التوزيع التلقائي</string>
+    <string name="admin_routing_quota">تخصيص بسعة لكل ووركر</string>
+    <string name="admin_routing_round_robin">توزيع دائري متساوٍ</string>
+    <string name="admin_routing_failover">أساسي + احتياطي عند الامتلاء</string>
+    <string name="admin_max_users_label">الحد الأقصى للمستخدمين لكل ووركر</string>
+    <string name="admin_eco_count_label">عدد المنظومات النشطة (1 - 3)</string>
+    <string name="admin_save_distribution">حفظ إعدادات التوزيع</string>
+    <string name="admin_add_worker">إضافة ووركر</string>
+    <string name="admin_worker_name">اسم الووركر</string>
+    <string name="admin_worker_url">رابط الووركر (https://...)</string>
+    <string name="admin_worker_eco">المنظومة (1 أو 2 أو 3)</string>
+    <string name="admin_worker_max_users">سعة المستخدمين</string>
+    <string name="admin_worker_notes">ملاحظات (اختياري)</string>
+    <string name="admin_worker_test">فحص</string>
+    <string name="admin_worker_delete">حذف</string>
+    <string name="admin_models_title">بنية نماذج الذكاء الاصطناعي</string>
+    <string name="admin_search_users">ابحث بالبريد الإلكتروني أو الاسم…</string>
+    <string name="admin_delete_user_title">حذف حساب المستخدم؟</string>
+    <string name="admin_delete_user_body">سيتم حذف حساب %1$s وجميع بياناته نهائيًا من النظام.</string>
+    <string name="admin_action_cancel">إلغاء</string>
+    <string name="admin_action_confirm_delete">حذف نهائي</string>
+    <string name="admin_action_save">حفظ</string>
+</resources>

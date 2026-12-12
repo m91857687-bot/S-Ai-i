@@ -1,0 +1,4 @@
+# Copy to local.properties and fill in your Supabase project values.
+# Never put service_role or secret keys here or in the Android app.
+SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
+SUPABASE_ANON_KEY=YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY

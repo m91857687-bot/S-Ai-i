@@ -1,0 +1,11 @@
+# KNOWN_ISSUES
+- Gradle sync/build has not been executed; compile compatibility remains unverified.
+- Only the first model Worker has a prior GET smoke-test result; authenticated POST/JWT validation, rate limiting and per-user quota accounting are not implemented.
+- Five model slots remain placeholders pending model selection, free-tier verification and Worker deployment.
+- Google OAuth provider configuration, redirect allow-list, session restoration and sign-out lifecycle are incomplete.
+- Chat history is now stored locally as one active message list; multiple conversation management and cloud sync are incomplete.
+- Settings currently persist theme/language preferences but do not yet apply them app-wide.
+- SQL migrations are staged only and must not be executed until all five phases are complete.
+- Website AI generation/editing and image generation/vision are not connected to real authenticated endpoints.
+- Website preview disables JavaScript, file/content access and external network requests. This is a restrictive preview and may not render interactive websites; a robust sandbox decision is still required before public release.
+- Final security review and all integrated tests are deferred to the user's planned Google AI Studio pass after all phases.
