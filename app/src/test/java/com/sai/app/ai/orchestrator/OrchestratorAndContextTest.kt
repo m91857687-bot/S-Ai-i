@@ -3,6 +3,7 @@ package com.sai.app.ai.orchestrator
 import android.app.Application
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.sai.app.BuildConfig
 import com.sai.app.ai.files.CloudflareFileEngineClient
 import com.sai.app.ai.speech.CloudflareWhisperClient
 import com.sai.app.core.network.AccessTokenProvider
@@ -302,7 +303,7 @@ class OrchestratorAndContextTest {
         assertEquals(listOf<String?>(null), healthEngine.recordedAuthHeaders)
 
         assertEquals(
-            "https://lucky-glade-a30e.m92748dot.workers.dev",
+            BuildConfig.S_AI_API_BASE_URL.trimEnd('/'),
             com.sai.app.core.config.GatewayConfig.apiBaseUrl
         )
         assertEquals(
@@ -432,7 +433,7 @@ class OrchestratorAndContextTest {
             assertTrue(addRes.isSuccess)
             assertEquals("https://backup-2.account.workers.dev", addRes.getOrNull())
             assertEquals(
-                listOf("https://lucky-glade-a30e.m92748dot.workers.dev", "https://backup-2.account.workers.dev"),
+                listOf(com.sai.app.core.config.GatewayConfig.apiBaseUrl, "https://backup-2.account.workers.dev"),
                 com.sai.app.core.config.GatewayConfig.allWorkerUrls
             )
             assertTrue(com.sai.app.core.config.GatewayConfig.addCustomWorkerUrl("https://backup-2.account.workers.dev").isFailure)
@@ -443,9 +444,10 @@ class OrchestratorAndContextTest {
             assertEquals(2, firstBatch.size)
             assertTrue(firstBatch.first() != secondBatch.first())
 
+            val primaryBaseUrl = com.sai.app.core.config.GatewayConfig.apiBaseUrl
             val poolEngine = RecordingTestEngine { req ->
                 val url = req.url.toString()
-                if (url.startsWith("https://lucky-glade-a30e.m92748dot.workers.dev")) {
+                if (url.startsWith(primaryBaseUrl)) {
                     Triple(
                         HttpStatusCode.TooManyRequests,
                         "application/json",
@@ -468,7 +470,7 @@ class OrchestratorAndContextTest {
                 poolBaseUrlsProvider = {
                     com.sai.app.core.config.GatewayConfig.selectCandidateBaseUrls(
                         poolOverride = listOf(
-                            "https://lucky-glade-a30e.m92748dot.workers.dev",
+                            primaryBaseUrl,
                             "https://backup-2.account.workers.dev"
                         )
                     )
@@ -487,7 +489,7 @@ class OrchestratorAndContextTest {
             assertEquals("تم التنفيذ عبر الووركر الاحتياطي ✨", res.replyText)
             assertEquals(
                 listOf(
-                    "https://lucky-glade-a30e.m92748dot.workers.dev/v1/orchestrate",
+                    "$primaryBaseUrl/v1/orchestrate",
                     "https://backup-2.account.workers.dev/v1/orchestrate"
                 ),
                 poolEngine.recordedUrls
@@ -499,7 +501,7 @@ class OrchestratorAndContextTest {
 
             com.sai.app.core.config.GatewayConfig.removeCustomWorkerUrl("https://backup-2.account.workers.dev")
             assertEquals(
-                listOf("https://lucky-glade-a30e.m92748dot.workers.dev"),
+                listOf(com.sai.app.core.config.GatewayConfig.apiBaseUrl),
                 com.sai.app.core.config.GatewayConfig.allWorkerUrls
             )
         } finally {
@@ -553,7 +555,7 @@ class OrchestratorAndContextTest {
                 isQuotaOrRateLimit = true
             )
             val afterQuota = com.sai.app.core.config.GatewayConfig.selectCandidateBaseUrls()
-            assertEquals("https://lucky-glade-a30e.m92748dot.workers.dev", afterQuota.first())
+            assertEquals(com.sai.app.core.config.GatewayConfig.apiBaseUrl, afterQuota.first())
             assertEquals("https://worker-slot-2.account.workers.dev", afterQuota.last())
         } finally {
             com.sai.app.core.config.GatewayConfig.clearCustomWorkersForTest()
