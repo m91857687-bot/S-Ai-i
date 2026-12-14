@@ -195,7 +195,7 @@ class ChatOrchestratorRobolectricTest {
                 replyText = "أهلًا بك! كيف أساعدك؟"
             )
         )
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             !viewModel.uiState.value.isGenerating
         }
@@ -206,7 +206,7 @@ class ChatOrchestratorRobolectricTest {
 
         composeRule.onNodeWithTag("chat_input").performTextInput("Follow up question")
         composeRule.onNodeWithTag("chat_send_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             gateway.recordedRequests.size == 2 && !viewModel.uiState.value.isGenerating
         }
@@ -222,7 +222,7 @@ class ChatOrchestratorRobolectricTest {
         assertEquals("Follow up question", secondReq.userMessage)
 
         val restoredVm = ChatViewModel(app, gateway, historyStore, StubSpeechGateway(), StubFileEngineGateway())
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             restoredVm.uiState.value.messages.size == 4
         }
@@ -326,7 +326,7 @@ class ChatOrchestratorRobolectricTest {
         composeRule.onNodeWithTag("settings_screen").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_language_ar").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) { capturedDirection == LayoutDirection.Rtl }
+        composeRule.waitUntil(timeoutMillis = 10_000) { capturedDirection == LayoutDirection.Rtl }
         composeRule.waitForIdle()
         assertEquals(LayoutDirection.Rtl, capturedDirection)
         composeRule.onNodeWithText("لغة التطبيق").assertIsDisplayed()

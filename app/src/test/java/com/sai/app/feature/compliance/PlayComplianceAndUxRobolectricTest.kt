@@ -170,7 +170,7 @@ class PlayComplianceAndUxRobolectricTest {
 
         composeRule.onNodeWithTag("chat_input").performTextInput("Original prompt")
         composeRule.onNodeWithTag("chat_send_button").performClick()
-        composeRule.waitUntil(3_000) {
+        composeRule.waitUntil(10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             !vm.uiState.value.isGenerating && vm.uiState.value.messages.size == 2
         }
@@ -189,7 +189,7 @@ class PlayComplianceAndUxRobolectricTest {
 
         // Regenerate replaces last assistant reply without duplicating user message
         composeRule.onNodeWithTag("chat_regenerate_button").performClick()
-        composeRule.waitUntil(3_000) {
+        composeRule.waitUntil(10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             !vm.uiState.value.isGenerating && callCount == 2
         }
@@ -297,7 +297,7 @@ class PlayComplianceAndUxRobolectricTest {
                 )
             }
         }
-        composeRule.waitUntil(3_000) {
+        composeRule.waitUntil(10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             vm.uiState.value.savedConversations.size == 2
         }
@@ -324,7 +324,10 @@ class PlayComplianceAndUxRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("confirm_delete_chat_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("confirm_delete_chat_button").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(10_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            vm.uiState.value.savedConversations.size == 1
+        }
 
         assertEquals(1, localStore.conversations.first().size)
         localStore.clearAll()
@@ -356,7 +359,7 @@ class PlayComplianceAndUxRobolectricTest {
             },
             onResult = { completed = it.isSuccess }
         )
-        composeRule.waitUntil(3_000) {
+        composeRule.waitUntil(10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             completed
         }

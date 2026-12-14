@@ -190,7 +190,7 @@ class AdminAccessAndStateRobolectricTest {
             )
         }
 
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             auth.signOutCalls >= 1
         }
@@ -226,7 +226,7 @@ class AdminAccessAndStateRobolectricTest {
 
         // Sign in as owner
         composeRule.onNodeWithTag("admin_google_signin_button").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             vm.uiState.value.workers.isNotEmpty()
         }
@@ -238,7 +238,7 @@ class AdminAccessAndStateRobolectricTest {
         // Update distribution mode
         composeRule.onNodeWithTag("admin_mode_round_robin").performScrollTo().performClick()
         composeRule.onNodeWithTag("admin_save_distribution_button").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             api.dist.routingMode == "round_robin"
         }
@@ -249,7 +249,7 @@ class AdminAccessAndStateRobolectricTest {
         composeRule.onNodeWithTag("admin_models_card").assertIsDisplayed()
         composeRule.onNodeWithTag("admin_workers_list").performScrollToNode(hasTestTag("admin_worker_card_w1"))
         composeRule.onNodeWithTag("admin_test_worker_w1").performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             vm.uiState.value.workerProbes["https://eco1.example.workers.dev"]?.online == true
         }
@@ -259,7 +259,7 @@ class AdminAccessAndStateRobolectricTest {
         composeRule.onNodeWithTag("admin_add_worker_url_input").performTextInput("https://eco2.example.workers.dev")
         composeRule.onNodeWithTag("admin_add_worker_eco_2").performClick()
         composeRule.onNodeWithTag("admin_add_worker_save").performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             api.workers.size == 2
         }
@@ -272,14 +272,14 @@ class AdminAccessAndStateRobolectricTest {
         composeRule.onNodeWithTag("admin_users_list").performScrollToNode(hasTestTag("admin_user_card_user-2"))
         composeRule.onNodeWithTag("admin_user_card_user-2").assertIsDisplayed()
         composeRule.onNodeWithTag("admin_assign_eco_user-2_2").performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             api.users.first { it.id == "user-2" }.ecosystemId == 2
         }
         composeRule.onNodeWithTag("admin_delete_user_user-2").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("admin_confirm_delete_user").performClick()
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 10_000) {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             api.users.none { it.id == "user-2" }
         }

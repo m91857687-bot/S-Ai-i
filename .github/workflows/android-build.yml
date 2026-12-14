@@ -38,6 +38,10 @@ jobs:
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
           fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDK_ROOT" >&2
+            exit 1
+          fi
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
@@ -80,14 +84,16 @@ jobs:
           if [ -n "$S_AI_API_BASE_URL_VAR" ]; then
             GRADLE_PROPS+=("-PS_AI_API_BASE_URL=$S_AI_API_BASE_URL_VAR")
           fi
-          ./gradlew testDebugUnitTest --no-daemon "${GRADLE_PROPS[@]}"
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace "${GRADLE_PROPS[@]}"
 
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            admin/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
 
       - name: Build Debug & Release APKs
@@ -106,7 +112,7 @@ jobs:
           if [ -n "$S_AI_API_BASE_URL_VAR" ]; then
             GRADLE_PROPS+=("-PS_AI_API_BASE_URL=$S_AI_API_BASE_URL_VAR")
           fi
-          ./gradlew assembleDebug assembleRelease --no-daemon "${GRADLE_PROPS[@]}"
+          ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace "${GRADLE_PROPS[@]}"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
