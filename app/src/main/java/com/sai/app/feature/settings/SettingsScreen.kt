@@ -1,8 +1,12 @@
 package com.sai.app.feature.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,7 +80,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -87,6 +94,7 @@ import com.sai.app.R
 import com.sai.app.core.ui.ElectricBluePalette
 import com.sai.app.core.ui.LegalDocumentDialog
 import com.sai.app.core.ui.LegalDocumentType
+import com.sai.app.core.ui.interactivePressScale
 import kotlinx.coroutines.launch
 
 @Composable
@@ -98,6 +106,7 @@ fun SettingsScreen(
     onDeleteAccount: ((onResult: (Result<Unit>) -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val store = remember(context) { SettingsStore(context) }
     val settings by store.settings.collectAsState(initial = UserSettings())
     val personalizationClient = remember { CloudflarePersonalizationClient() }
@@ -105,6 +114,7 @@ fun SettingsScreen(
     var clearedFeedback by remember { mutableStateOf(false) }
     var personalization by remember { mutableStateOf<PersonalizationSnapshot?>(null) }
     var personalizationError by remember { mutableStateOf<String?>(null) }
+    var isPersonalizationLoading by remember { mutableStateOf(false) }
     var showMemoryDialog by remember { mutableStateOf(false) }
     var showInstructionsDialog by remember { mutableStateOf(false) }
     var showAboutMeDialog by remember { mutableStateOf(false) }
@@ -115,9 +125,14 @@ fun SettingsScreen(
     var activeLegalDoc by remember { mutableStateOf<LegalDocumentType?>(null) }
 
     LaunchedEffect(Unit) {
+        isPersonalizationLoading = true
         runCatching { personalizationClient.get() }
-            .onSuccess { personalization = it }
+            .onSuccess {
+                personalization = it
+                personalizationError = null
+            }
             .onFailure { personalizationError = it.message }
+        isPersonalizationLoading = false
     }
 
     val themeOptions = listOf(
@@ -206,8 +221,43 @@ fun SettingsScreen(
             PersonalizationRow(Icons.Default.EditNote, stringResource(R.string.settings_custom_instructions), stringResource(R.string.settings_custom_instructions_desc), onClick = { showInstructionsDialog = true }, tag = "settings_custom_instructions")
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             PersonalizationRow(Icons.Default.PersonOutline, stringResource(R.string.settings_about_me), stringResource(R.string.settings_about_me_desc), onClick = { showAboutMeDialog = true }, tag = "settings_about_me")
-            personalizationError?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            AnimatedVisibility(visible = personalizationError != null) {
+                personalizationError?.let { err ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    isPersonalizationLoading = true
+                                    runCatching { personalizationClient.get() }
+                                        .onSuccess {
+                                            personalization = it
+                                            personalizationError = null
+                                        }
+                                        .onFailure { personalizationError = it.message }
+                                    isPersonalizationLoading = false
+                                }
+                            },
+                            enabled = !isPersonalizationLoading,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.action_retry))
+                        }
+                    }
+                }
             }
         }
 
@@ -248,34 +298,48 @@ fun SettingsScreen(
         }
 
         SettingsGroupSection(title = stringResource(R.string.settings_section_privacy_legal)) {
-            Row(
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    activeLegalDoc = LegalDocumentType.PRIVACY_POLICY
+                },
+                color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .clickable { activeLegalDoc = LegalDocumentType.PRIVACY_POLICY }
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .testTag("settings_privacy_policy_row"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    .testTag("settings_privacy_policy_row")
             ) {
-                Icon(Icons.Default.PrivacyTip, contentDescription = null, tint = ElectricBluePalette.ElectricBlue, modifier = Modifier.size(22.dp))
-                Text(stringResource(R.string.settings_privacy_policy), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.PrivacyTip, contentDescription = null, tint = ElectricBluePalette.ElectricBlue, modifier = Modifier.size(22.dp))
+                    Text(stringResource(R.string.settings_privacy_policy), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-            Row(
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    activeLegalDoc = LegalDocumentType.TERMS_OF_SERVICE
+                },
+                color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .minimumInteractiveComponentSize()
-                    .clickable { activeLegalDoc = LegalDocumentType.TERMS_OF_SERVICE }
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .testTag("settings_terms_row"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    .testTag("settings_terms_row")
             ) {
-                Icon(Icons.Default.Description, contentDescription = null, tint = ElectricBluePalette.ElectricBlue, modifier = Modifier.size(22.dp))
-                Text(stringResource(R.string.settings_terms_of_service), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Default.Description, contentDescription = null, tint = ElectricBluePalette.ElectricBlue, modifier = Modifier.size(22.dp))
+                    Text(stringResource(R.string.settings_terms_of_service), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (onDeleteAccount != null) {
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -410,9 +474,19 @@ fun SettingsScreen(
         MemoryDialog(
             snapshot = personalization,
             onDismiss = { showMemoryDialog = false },
-            onRefresh = { scope.launch { runCatching { personalizationClient.get() }.onSuccess { personalization = it } } },
-            onSave = { text -> scope.launch { runCatching { personalizationClient.saveMemory(text) }.onSuccess { personalization = it } } },
-            onDelete = { id -> scope.launch { runCatching { personalizationClient.deleteMemory(id) }.onSuccess { personalization = it } } }
+            onRefresh = {
+                runCatching { personalizationClient.get() }
+                    .onSuccess { personalization = it }
+                    .getOrNull()
+            },
+            onSave = { text ->
+                runCatching { personalizationClient.saveMemory(text) }
+                    .onSuccess { personalization = it }
+            },
+            onDelete = { id ->
+                runCatching { personalizationClient.deleteMemory(id) }
+                    .onSuccess { personalization = it }
+            }
         )
     }
 
@@ -420,7 +494,13 @@ fun SettingsScreen(
         InstructionsDialog(
             initial = personalization?.customInstructions.orEmpty(),
             onDismiss = { showInstructionsDialog = false },
-            onSave = { value -> scope.launch { runCatching { personalizationClient.saveInstructions(value) }.onSuccess { personalization = it }; showInstructionsDialog = false } }
+            onSave = { value ->
+                runCatching { personalizationClient.saveInstructions(value) }
+                    .onSuccess {
+                        personalization = it
+                        showInstructionsDialog = false
+                    }
+            }
         )
     }
 
@@ -428,24 +508,55 @@ fun SettingsScreen(
         AboutMeDialog(
             snapshot = personalization,
             onDismiss = { showAboutMeDialog = false },
-            onToggle = { enabled -> scope.launch { runCatching { personalizationClient.setAboutMeEnabled(enabled) }.onSuccess { personalization = it } } }
+            onToggle = { enabled ->
+                runCatching { personalizationClient.setAboutMeEnabled(enabled) }
+                    .onSuccess { personalization = it }
+            }
         )
     }
 }
 
 @Composable
-private fun PersonalizationRow(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit, tag: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag(tag).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+private fun PersonalizationRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    tag: String
+) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    Surface(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        interactionSource = interactionSource,
+        color = Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .interactivePressScale(interactionSource, pressedScale = 0.99f)
+            .testTag(tag)
     ) {
-        Icon(icon, contentDescription = null, tint = ElectricBluePalette.ElectricBlue, modifier = Modifier.size(22.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = ElectricBluePalette.ElectricBlue, modifier = Modifier.size(22.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = stringResource(R.string.action_open),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
-        TextButton(onClick = onClick) { Text(stringResource(R.string.action_open)) }
     }
 }
 
@@ -453,30 +564,60 @@ private fun PersonalizationRow(icon: ImageVector, title: String, subtitle: Strin
 private fun MemoryDialog(
     snapshot: PersonalizationSnapshot?,
     onDismiss: () -> Unit,
-    onRefresh: () -> Unit,
-    onSave: (String) -> Unit,
-    onDelete: (String) -> Unit
+    onRefresh: suspend () -> PersonalizationSnapshot?,
+    onSave: suspend (String) -> Result<PersonalizationSnapshot>,
+    onDelete: suspend (String) -> Result<PersonalizationSnapshot>
 ) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     var draft by remember { mutableStateOf("") }
+    var isBusy by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.settings_memory)) },
+        title = { Text(stringResource(R.string.settings_memory), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.settings_memory_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.settings_memory_add_label)) }, minLines = 2)
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = {
+                        draft = it
+                        actionError = null
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.settings_memory_add_label)) },
+                    minLines = 2
+                )
+                actionError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
                 if (snapshot?.memories.isNullOrEmpty()) {
                     Text(stringResource(R.string.settings_memory_empty), style = MaterialTheme.typography.bodyMedium)
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxWidth().height(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(snapshot?.memories.orEmpty(), key = { it.id }) { memory ->
                             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
-                                Row(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(memory.content, style = MaterialTheme.typography.bodyMedium)
                                         Text("${memory.category} • ${memory.importance}/5", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    IconButton(onClick = { onDelete(memory.id) }, modifier = Modifier.size(34.dp)) {
+                                    IconButton(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            scope.launch {
+                                                isBusy = true
+                                                actionError = null
+                                                onDelete(memory.id).onFailure { actionError = it.message }
+                                                isBusy = false
+                                            }
+                                        },
+                                        enabled = !isBusy,
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
                                         Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.settings_memory_delete), tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
@@ -487,44 +628,156 @@ private fun MemoryDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { if (draft.isNotBlank()) { onSave(draft.trim()); draft = "" } }, enabled = draft.isNotBlank()) { Text(stringResource(R.string.settings_memory_save)) }
+            Button(
+                onClick = {
+                    val trimmed = draft.trim()
+                    if (trimmed.isNotBlank()) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        scope.launch {
+                            isBusy = true
+                            actionError = null
+                            onSave(trimmed)
+                                .onSuccess { draft = "" }
+                                .onFailure { actionError = it.message }
+                            isBusy = false
+                        }
+                    }
+                },
+                enabled = draft.isNotBlank() && !isBusy,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_saving))
+                } else {
+                    Text(stringResource(R.string.settings_memory_save))
+                }
+            }
         },
         dismissButton = {
-            Row {
-                TextButton(onClick = onRefresh) { Text(stringResource(R.string.action_reload)) }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            isBusy = true
+                            actionError = null
+                            onRefresh()
+                            isBusy = false
+                        }
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) { Text(stringResource(R.string.action_reload)) }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) { Text(stringResource(R.string.action_close)) }
             }
         }
     )
 }
 
 @Composable
-private fun InstructionsDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+private fun InstructionsDialog(
+    initial: String,
+    onDismiss: () -> Unit,
+    onSave: suspend (String) -> Result<PersonalizationSnapshot>
+) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     var draft by remember(initial) { mutableStateOf(initial) }
+    var isSaving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.settings_custom_instructions)) },
+        title = { Text(stringResource(R.string.settings_custom_instructions), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.settings_custom_instructions_help), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(), minLines = 6, maxLines = 12, label = { Text(stringResource(R.string.settings_custom_instructions_label)) })
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = {
+                        draft = it
+                        saveError = null
+                    },
+                    enabled = !isSaving,
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 6,
+                    maxLines = 12,
+                    label = { Text(stringResource(R.string.settings_custom_instructions_label)) }
+                )
+                saveError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         },
-        confirmButton = { Button(onClick = { onSave(draft) }) { Text(stringResource(R.string.action_save)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } }
+        confirmButton = {
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    scope.launch {
+                        isSaving = true
+                        saveError = null
+                        onSave(draft).onFailure { saveError = it.message }
+                        isSaving = false
+                    }
+                },
+                enabled = !isSaving,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.action_saving))
+                } else {
+                    Text(stringResource(R.string.action_save))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSaving,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) { Text(stringResource(R.string.action_close)) }
+        }
     )
 }
 
 @Composable
-private fun AboutMeDialog(snapshot: PersonalizationSnapshot?, onDismiss: () -> Unit, onToggle: (Boolean) -> Unit) {
+private fun AboutMeDialog(
+    snapshot: PersonalizationSnapshot?,
+    onDismiss: () -> Unit,
+    onToggle: suspend (Boolean) -> Result<PersonalizationSnapshot>
+) {
+    val scope = rememberCoroutineScope()
+    var isUpdating by remember { mutableStateOf(false) }
+    var toggleError by remember { mutableStateOf<String?>(null) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.settings_about_me)) },
+        title = { Text(stringResource(R.string.settings_about_me), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(stringResource(R.string.settings_about_me_enabled), style = MaterialTheme.typography.bodyLarge)
-                    Switch(checked = snapshot?.aboutMeEnabled ?: true, onCheckedChange = onToggle)
+                    Switch(
+                        checked = snapshot?.aboutMeEnabled ?: true,
+                        enabled = !isUpdating,
+                        onCheckedChange = { enabled ->
+                            scope.launch {
+                                isUpdating = true
+                                toggleError = null
+                                onToggle(enabled).onFailure { toggleError = it.message }
+                                isUpdating = false
+                            }
+                        }
+                    )
+                }
+                toggleError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                 }
                 Text(
                     text = snapshot?.aboutMe?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_about_me_empty),
@@ -533,7 +786,12 @@ private fun AboutMeDialog(snapshot: PersonalizationSnapshot?, onDismiss: () -> U
                 Text(stringResource(R.string.settings_about_me_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) } }
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) { Text(stringResource(R.string.action_close)) }
+        }
     )
 }
 
@@ -549,14 +807,38 @@ private fun SettingsGroupSection(title: String, content: @Composable ColumnScope
 
 @Composable
 private fun SettingsOptionRow(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, tag: String) {
+    val haptic = LocalHapticFeedback.current
+    val rowBg by animateColorAsState(
+        targetValue = if (selected) ElectricBluePalette.ElectricBlue.copy(alpha = 0.08f) else Color.Transparent,
+        animationSpec = tween(180),
+        label = "option_row_bg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (selected) ElectricBluePalette.ElectricBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(180),
+        label = "option_icon_tint"
+    )
     Row(
-        modifier = Modifier.fillMaxWidth().height(52.dp).selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp).testTag(tag),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .background(rowBg)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            )
+            .padding(horizontal = 16.dp)
+            .testTag(tag),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(icon, contentDescription = null, tint = if (selected) ElectricBluePalette.ElectricBlue else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
         }
         RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = ElectricBluePalette.ElectricBlue))
     }

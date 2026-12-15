@@ -1,6 +1,7 @@
 package com.sai.app.feature.chat
 
 import com.sai.app.ai.orchestrator.TaskResultSummary
+import com.sai.app.ai.orchestrator.WebSourceMeta
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -45,7 +46,8 @@ data class ChatMessage(
     val generatedFiles: List<ChatFileAttachment> = emptyList(),
     val referenceImageId: String? = null,
     val parentImageAttachmentId: String? = null,
-    val taskSummaries: List<String> = emptyList()
+    val taskSummaries: List<String> = emptyList(),
+    val webSources: List<WebSourceMeta> = emptyList()
 ) {
     fun allImagePaths(): List<String> =
         (listOfNotNull(imagePath) + imagePaths).filter { it.isNotBlank() }.distinct()

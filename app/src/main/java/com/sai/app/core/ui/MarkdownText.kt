@@ -1,10 +1,18 @@
 package com.sai.app.core.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,8 +65,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -230,6 +241,7 @@ private fun CodeBlockCard(
     onRequestCodeEdit: (language: String, code: String, instruction: String) -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     var copied by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
     var editInstruction by remember { mutableStateOf("") }
@@ -309,17 +321,25 @@ private fun CodeBlockCard(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    val editInteraction = remember { MutableInteractionSource() }
                     TextButton(
-                        onClick = { showEditDialog = true },
-                        modifier = Modifier.testTag("markdown_edit_code_button")
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showEditDialog = true
+                        },
+                        interactionSource = editInteraction,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .interactivePressScale(editInteraction)
+                            .testTag("markdown_edit_code_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = null,
                             tint = Color(0xFFA5D6FF),
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
@@ -328,27 +348,42 @@ private fun CodeBlockCard(
                             color = Color(0xFFA5D6FF)
                         )
                     }
+                    val copyInteraction = remember { MutableInteractionSource() }
                     TextButton(
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             clipboard.setText(AnnotatedString(code))
                             copied = true
                         },
-                        modifier = Modifier.testTag("markdown_copy_code_button")
+                        interactionSource = copyInteraction,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .interactivePressScale(copyInteraction)
+                            .testTag("markdown_copy_code_button")
                     ) {
-                        Icon(
-                            imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-                            contentDescription = null,
-                            tint = if (copied) ElectricBluePalette.CyanGlow else Color(0xFFC9D1D9),
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(
-                                if (copied) R.string.chat_code_copied else R.string.chat_copy_code
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (copied) ElectricBluePalette.CyanGlow else Color(0xFFC9D1D9)
-                        )
+                        AnimatedContent(
+                            targetState = copied,
+                            label = "code_copy_state"
+                        ) { isCopied ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    tint = if (isCopied) ElectricBluePalette.CyanGlow else Color(0xFFC9D1D9),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (isCopied) R.string.chat_code_copied else R.string.chat_copy_code
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isCopied) ElectricBluePalette.CyanGlow else Color(0xFFC9D1D9)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -374,7 +409,17 @@ private fun MarkdownTableCard(
     rows: List<List<String>>,
     textColor: Color
 ) {
+    val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     var showInteractiveViewer by remember { mutableStateOf(false) }
+    var cellCopied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(cellCopied) {
+        if (cellCopied) {
+            delay(1500)
+            cellCopied = false
+        }
+    }
 
     if (showInteractiveViewer) {
         InteractiveTableDialog(
@@ -402,20 +447,41 @@ private fun MarkdownTableCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = stringResource(R.string.chat_table_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ElectricBluePalette.ElectricBlue,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_table_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ElectricBluePalette.ElectricBlue,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    AnimatedVisibility(visible = cellCopied) {
+                        Text(
+                            text = stringResource(R.string.chat_table_cell_copied),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricBluePalette.CyanGlow,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                val expandInteraction = remember { MutableInteractionSource() }
                 TextButton(
-                    onClick = { showInteractiveViewer = true },
-                    modifier = Modifier.testTag("markdown_expand_table_button")
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showInteractiveViewer = true
+                    },
+                    interactionSource = expandInteraction,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .interactivePressScale(expandInteraction)
+                        .testTag("markdown_expand_table_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.OpenWith,
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
@@ -428,6 +494,13 @@ private fun MarkdownTableCard(
                 headers = headers,
                 rows = rows,
                 textColor = textColor,
+                onCellClick = { cellText ->
+                    if (cellText.isNotBlank()) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        clipboard.setText(AnnotatedString(cellText))
+                        cellCopied = true
+                    }
+                },
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
                     .padding(8.dp)
@@ -441,6 +514,7 @@ private fun TableGridContent(
     headers: List<String>,
     rows: List<List<String>>,
     textColor: Color,
+    onCellClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
@@ -456,6 +530,9 @@ private fun TableGridContent(
                         modifier = Modifier
                             .widthIn(min = 96.dp, max = 220.dp)
                             .border(0.5.dp, borderColor)
+                            .then(
+                                if (onCellClick != null) Modifier.clickable { onCellClick(cell) } else Modifier
+                            )
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         InlineMarkdownText(
@@ -481,6 +558,9 @@ private fun TableGridContent(
                         modifier = Modifier
                             .widthIn(min = 96.dp, max = 220.dp)
                             .border(0.5.dp, borderColor)
+                            .then(
+                                if (onCellClick != null) Modifier.clickable { onCellClick(cell) } else Modifier
+                            )
                             .padding(horizontal = 10.dp, vertical = 7.dp)
                     ) {
                         InlineMarkdownText(
@@ -503,15 +583,40 @@ private fun InteractiveTableDialog(
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
     var scale by remember { mutableFloatStateOf(1f) }
     var csvCopied by remember { mutableStateOf(false) }
+    var cellCopied by remember { mutableStateOf(false) }
+
+    val animatedScale by animateFloatAsState(
+        targetValue = scale,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "table_scale"
+    )
+    val animatedOffsetX by animateFloatAsState(
+        targetValue = offsetX,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "table_offset_x"
+    )
+    val animatedOffsetY by animateFloatAsState(
+        targetValue = offsetY,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        label = "table_offset_y"
+    )
 
     LaunchedEffect(csvCopied) {
         if (csvCopied) {
             delay(1800)
             csvCopied = false
+        }
+    }
+
+    LaunchedEffect(cellCopied) {
+        if (cellCopied) {
+            delay(1600)
+            cellCopied = false
         }
     }
 
@@ -545,23 +650,46 @@ private fun InteractiveTableDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "${(animatedScale * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricBluePalette.ElectricBlue,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                     IconButton(
-                        onClick = { scale = (scale + 0.15f).coerceAtMost(2.2f) }
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scale = (scale + 0.2f).coerceAtMost(2.5f)
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(Icons.Default.ZoomIn, contentDescription = null)
                     }
                     IconButton(
-                        onClick = { scale = (scale - 0.15f).coerceAtLeast(0.6f) }
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scale = (scale - 0.2f).coerceAtLeast(0.6f)
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(Icons.Default.ZoomOut, contentDescription = null)
                     }
                     IconButton(
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             offsetX = 0f
                             offsetY = 0f
                             scale = 1f
                         },
-                        modifier = Modifier.testTag("interactive_table_reset_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("interactive_table_reset_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
@@ -570,7 +698,9 @@ private fun InteractiveTableDialog(
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.testTag("interactive_table_close_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("interactive_table_close_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -585,11 +715,26 @@ private fun InteractiveTableDialog(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(0.dp))
                         .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                offsetX += dragAmount.x
-                                offsetY += dragAmount.y
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(0.6f, 2.5f)
+                                scale = nextScale
+                                offsetX += pan.x
+                                offsetY += pan.y
                             }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (scale > 1.15f) {
+                                        scale = 1f
+                                        offsetX = 0f
+                                        offsetY = 0f
+                                    } else {
+                                        scale = 1.6f
+                                    }
+                                }
+                            )
                         }
                         .padding(16.dp),
                     contentAlignment = Alignment.Center
@@ -599,21 +744,57 @@ private fun InteractiveTableDialog(
                         shadowElevation = 6.dp,
                         border = BorderStroke(1.dp, ElectricBluePalette.ElectricBlue.copy(alpha = 0.5f)),
                         modifier = Modifier.graphicsLayer {
-                            translationX = offsetX
-                            translationY = offsetY
-                            scaleX = scale
-                            scaleY = scale
+                            translationX = animatedOffsetX
+                            translationY = animatedOffsetY
+                            scaleX = animatedScale
+                            scaleY = animatedScale
                         }
                     ) {
                         TableGridContent(
                             headers = headers,
                             rows = rows,
                             textColor = textColor,
+                            onCellClick = { cellText ->
+                                if (cellText.isNotBlank()) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    clipboard.setText(AnnotatedString(cellText))
+                                    cellCopied = true
+                                }
+                            },
                             modifier = Modifier
                                 .verticalScroll(rememberScrollState())
                                 .horizontalScroll(rememberScrollState())
                                 .padding(8.dp)
                         )
+                    }
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = cellCopied,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = ElectricBluePalette.ElectricBlue,
+                            shadowElevation = 4.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.chat_table_cell_copied),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
                 HorizontalDivider()
@@ -623,12 +804,18 @@ private fun InteractiveTableDialog(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
                 ) {
+                    val csvInteraction = remember { MutableInteractionSource() }
                     OutlinedButton(
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             clipboard.setText(AnnotatedString(formatTableAsCsv(headers, rows)))
                             csvCopied = true
                         },
-                        modifier = Modifier.testTag("interactive_table_copy_csv_button")
+                        interactionSource = csvInteraction,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .interactivePressScale(csvInteraction)
+                            .testTag("interactive_table_copy_csv_button")
                     ) {
                         Icon(
                             imageVector = if (csvCopied) Icons.Default.Check else Icons.Default.ContentCopy,
@@ -642,7 +829,10 @@ private fun InteractiveTableDialog(
                             )
                         )
                     }
-                    Button(onClick = onDismiss) {
+                    Button(
+                        onClick = onDismiss,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
                         Text(stringResource(R.string.action_close))
                     }
                 }

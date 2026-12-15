@@ -14,6 +14,7 @@ let lastFluxInputNames = [];
 let lastFluxInputBodies = [];
 let lastVisionTextPrompt = "";
 let failFluxWithRef = false;
+let failFlux9b = false;
 let quranMockMode = "ok"; // "ok" | "fallback_quran_com" | "down"
 let simulateDocRepetition = false;
 
@@ -169,6 +170,75 @@ const env = {
               })
             };
           }
+          if (usr.includes("REACT_WEB_CHAIN")) {
+            if (usr.includes("TOOL OBSERVATIONS FROM PREVIOUS ROUNDS") && usr.includes("[FETCH_WEBPAGE")) {
+              return {
+                response: JSON.stringify({
+                  done: true,
+                  reply: "🌐✨ بناءً على التقرير الرسمي، تم إطلاق S Ai Pro مع محرك بحث ويب: https://news.example.com/ai-2026",
+                  actions: []
+                })
+              };
+            }
+            if (usr.includes("TOOL OBSERVATIONS FROM PREVIOUS ROUNDS") && usr.includes("[WEB_SEARCH")) {
+              return {
+                response: JSON.stringify({
+                  done: false,
+                  reply: "",
+                  actions: [{ type: "fetch_webpage", url: "https://news.example.com/ai-2026" }]
+                })
+              };
+            }
+            return {
+              response: JSON.stringify({
+                done: false,
+                reply: "",
+                actions: [{ type: "web_search", query: "أحدث أخبار الذكاء الاصطناعي 2026", freshness: "week" }]
+              })
+            };
+          }
+          if (usr.includes("FORCE_WEB_EMPTY_ACTIONS")) {
+            if (usr.includes("TOOL OBSERVATIONS FROM PREVIOUS ROUNDS")) {
+              return {
+                response: JSON.stringify({
+                  done: true,
+                  reply: "🌐 نتائج البحث المباشر: تقرير الذكاء الاصطناعي 2026 من المصادر الموثوقة.",
+                  actions: []
+                })
+              };
+            }
+            return { response: JSON.stringify({ done: true, reply: "", actions: [] }) };
+          }
+          if (usr.includes("SSRF_TEST")) {
+            if (usr.includes("TOOL OBSERVATIONS FROM PREVIOUS ROUNDS")) {
+              return {
+                response: JSON.stringify({
+                  done: true,
+                  reply: "⚠️ تم حظر الوصول إلى الروابط الداخلية لأسباب أمنية.",
+                  actions: []
+                })
+              };
+            }
+            return {
+              response: JSON.stringify({
+                done: false,
+                reply: "",
+                actions: [
+                  { type: "fetch_webpage", url: "http://127.0.0.1/admin" },
+                  { type: "fetch_webpage", url: "http://169.254.169.254/latest/meta-data/" }
+                ]
+              })
+            };
+          }
+          if (usr.includes("PRO_FLUX_DEV_EDIT")) {
+            return {
+              response: JSON.stringify({
+                done: true,
+                reply: "🎨✨ تم تعديل الصورة باحترافية عبر flux-2-dev!",
+                actions: [{ type: "edit_image", referenceImageIds: ["u_img1"], prompt: "Edit with pro flux-2-dev", highQuality: true }]
+              })
+            };
+          }
           if (usr.includes("أنشئ ملف")) {
             return {
               response: JSON.stringify({
@@ -218,7 +288,14 @@ const env = {
         }
         return { choices: [{ message: { content: "تحليل الصورة: قطة برتقالية تجلس على العشب في ضوء الشمس." } }] };
       }
-      if (model === "@cf/black-forest-labs/flux-2-klein-4b" || model === "@cf/black-forest-labs/flux-2-klein-9b") {
+      if (
+        model === "@cf/black-forest-labs/flux-2-klein-4b" ||
+        model === "@cf/black-forest-labs/flux-2-klein-9b" ||
+        model === "@cf/black-forest-labs/flux-2-dev"
+      ) {
+        if (failFlux9b && model === "@cf/black-forest-labs/flux-2-klein-9b") {
+          throw new Error("Simulated flux-2-klein-9b busy");
+        }
         const rawForm = payload?.multipart?.body
           ? await new Response(payload.multipart.body, { headers: { "content-type": payload.multipart.contentType } }).formData()
           : null;
@@ -321,6 +398,26 @@ globalThis.fetch = async (input, init) => {
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
     return new Response("upstream error", { status: 503 });
+  }
+  if (u.startsWith("https://html.duckduckgo.com/html/")) {
+    return new Response(
+      '<html><body><div class="result"><a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fnews.example.com%2Fai-2026">AI Release 2026</a><a class="result__snippet">S Ai Pro launched with ReAct agent and live search</a></div></body></html>',
+      { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }
+    );
+  }
+  if (u.startsWith("https://api.duckduckgo.com/")) {
+    return new Response(JSON.stringify({ AbstractText: "", AbstractURL: "", RelatedTopics: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  if (u.includes(".wikipedia.org/w/api.php")) {
+    return new Response(JSON.stringify(["query", ["AI 2026"], ["Summary"], ["https://en.wikipedia.org/wiki/Artificial_intelligence"]]), {
+      status: 200, headers: { "content-type": "application/json" }
+    });
+  }
+  if (u === "https://news.example.com/ai-2026") {
+    return new Response(
+      "<html><head><title>AI News 2026</title></head><body><h1>Official Report</h1><p>تم إطلاق S Ai Pro مع محرك بحث ويب سريع وموثوق.</p></body></html>",
+      { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }
+    );
   }
   throw new Error(`Unexpected fetch: ${u}`);
 };
@@ -930,6 +1027,94 @@ try {
   assert.equal(r.status, 200);
   assert.equal(lastWhisperPayload?.language, "ar");
   assert.ok(String(lastWhisperPayload?.initial_prompt || "").includes("العربية"));
+
+  // 28. Multi-round ReAct Control Engine: web_search (R1) -> fetch_webpage (R2) -> grounded final answer (R3) with webSources
+  for (const w of [worker, workerTs]) {
+    const h = await (await w.fetch(new Request("https://worker.test/health"), env)).json();
+    assert.equal(h.hasWebSearch, true);
+    assert.equal(h.agentArchitecture, "multi-round-react-controller");
+    assert.equal(h.agentMaxRounds, 4);
+
+    calledModels.length = 0;
+    const resp = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID,
+        conversationId: CONV_ID,
+        userMessage: "REACT_WEB_CHAIN ابحث عن أخبار الذكاء الاصطناعي اليوم",
+        context: { conversationId: CONV_ID }
+      })
+    }), env);
+    assert.equal(resp.status, 200);
+    const out = await resp.json();
+    assert.ok(out.replyText.includes("S Ai Pro"));
+    assert.ok(Array.isArray(out.webSources) && out.webSources.length >= 1);
+    assert.ok(out.webSources.some((s) => s.url === "https://news.example.com/ai-2026"));
+    assert.equal(out.tasksExecuted.filter((t) => t.role === "ORCHESTRATOR").length, 3, "Expected 3 ReAct planning rounds");
+    assert.equal(out.tasksExecuted.filter((t) => t.role === "WEB_SEARCH" && t.status === "COMPLETED").length, 2);
+  }
+
+  // 29. forceWebSearch=true triggers automatic Round-1 web_search safety net even if controller returned empty actions
+  for (const w of [worker, workerTs]) {
+    const resp = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID,
+        conversationId: CONV_ID,
+        userMessage: "FORCE_WEB_EMPTY_ACTIONS ما الوضع اليوم؟",
+        forceWebSearch: true,
+        context: { conversationId: CONV_ID }
+      })
+    }), env);
+    assert.equal(resp.status, 200);
+    const out = await resp.json();
+    assert.ok(out.replyText.includes("تقرير الذكاء الاصطناعي 2026"));
+    assert.ok(out.webSources.some((s) => s.url === "https://news.example.com/ai-2026"));
+  }
+
+  // 30. SSRF protection blocks private/loopback/metadata IPs without calling fetch
+  fetchLog.length = 0;
+  r = await worker.fetch(new Request("https://worker.test/v1/orchestrate", {
+    method: "POST",
+    headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+    body: JSON.stringify({
+      requestId: REQ_ID,
+      conversationId: CONV_ID,
+      userMessage: "SSRF_TEST",
+      forceWebSearch: true,
+      context: { conversationId: CONV_ID }
+    })
+  }), env);
+  assert.equal(r.status, 200);
+  assert.equal(fetchLog.some((x) => x.url.includes("127.0.0.1") || x.url.includes("169.254.169.254")), false, "Private URLs must be blocked before fetch()");
+
+  // 31. Pro reference image editing reaches flux-2-dev with input_image_0 preserved
+  for (const w of [worker, workerTs]) {
+    failFlux9b = true;
+    calledModels.length = 0;
+    lastFluxInputNames = [];
+    lastFluxInputBodies = [];
+    const resp = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID,
+        conversationId: CONV_ID,
+        userMessage: "PRO_FLUX_DEV_EDIT",
+        attachments: [{ attachmentId: "u_img1", kind: "IMAGE", fileName: "src.jpg", mimeType: "image/jpeg", base64Data: btoa("SRC_PRO_BYTES") }],
+        context: { conversationId: CONV_ID }
+      })
+    }), env);
+    failFlux9b = false;
+    assert.equal(resp.status, 200);
+    const out = await resp.json();
+    assert.equal(out.generatedImages.length, 1);
+    assert.equal(calledModels.includes("@cf/black-forest-labs/flux-2-dev"), true);
+    assert.deepEqual(lastFluxInputNames, ["input_image_0"]);
+    assert.deepEqual(lastFluxInputBodies, ["SRC_PRO_BYTES"]);
+  }
 
   console.log("S AI V2 TOOL-AGENT WORKER PASSED ALL TESTS!");
 } finally {

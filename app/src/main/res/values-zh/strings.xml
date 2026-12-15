@@ -212,4 +212,19 @@
     <string name="chat_table_reset_position">重置</string>
     <string name="chat_table_copy_csv">复制 CSV</string>
     <string name="chat_table_copied_csv">已复制 CSV</string>
+    <string name="chat_table_cell_copied">已复制单元格</string>
+    <string name="chat_scroll_to_bottom">回到底部</string>
+    <string name="chat_disclaimer_info_title">AI 准确性提示</string>
+    <string name="chat_disclaimer_info_body">S AI 支持对话、编程、图片、文件和语音，但偶尔可能会出现误差。\n\n• 请核实重要事实、数据与生成的代码。\n• 您可以随时重新生成回复、编辑消息或举报不准确内容。</string>
+    <string name="chat_capabilities_title">S AI 助手</string>
+    <string name="chat_capabilities_subtitle">选择一个工具立即开始</string>
+    <string name="chat_capability_voice_desc">自然说话，并在发送前检查转换后的文字</string>
+    <string name="action_saving">正在保存…</string>
+    <string name="chat_tool_web_search">联网搜索</string>
+    <string name="chat_tool_web_search_desc">实时搜索网络并返回可点击的引用来源</string>
+    <string name="chat_web_search_active">联网搜索</string>
+    <string name="chat_input_placeholder_web_search">让 S AI 为你联网搜索…</string>
+    <string name="status_searching_web">S AI 正在联网搜索…</string>
+    <string name="chat_web_sources_label">网络来源</string>
+    <string name="chat_capability_web_search_desc">实时检索最新资讯、事实与网页链接并附上引用</string>
 </resources>

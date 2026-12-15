@@ -12,8 +12,9 @@ enum class SpecialistRole {
     CHAT_WRITING_CODE,  // GPT-OSS-20B
     VISION,             // Llama 4 Scout 17B 16E
     DOCUMENT_OCR,       // Gemma 4 26B A4B
-    IMAGE_GEN_EDIT,     // FLUX.2 Klein 4B
+    IMAGE_GEN_EDIT,     // FLUX.2 Klein 4B / Pro Edit
     SPEECH_TO_TEXT,     // Whisper Large V3 Turbo
+    WEB_SEARCH          // Live Web Search & Fetch
 }
 
 @Serializable
@@ -114,6 +115,7 @@ data class OrchestrateRequest(
     val candidateContextImage: ReferenceImagePayload? = null,
     val recentContextImages: List<ReferenceImagePayload> = emptyList(),
     val forceImageMode: Boolean = false,
+    val forceWebSearch: Boolean = false,
     val context: ContextStatePayload,
     val history: List<OrchestratorHistoryMessage> = emptyList()
 )
@@ -148,6 +150,13 @@ data class ResolvedAttachmentMeta(
 )
 
 @Serializable
+data class WebSourceMeta(
+    val title: String,
+    val url: String,
+    val snippet: String? = null
+)
+
+@Serializable
 data class OrchestrateResponse(
     val success: Boolean = false,
     val requestId: String? = null,
@@ -156,6 +165,7 @@ data class OrchestrateResponse(
     val generatedImages: List<GeneratedImageArtifact> = emptyList(),
     val generatedFiles: List<GeneratedFileArtifact> = emptyList(),
     val resolvedAttachments: List<ResolvedAttachmentMeta> = emptyList(),
+    val webSources: List<WebSourceMeta> = emptyList(),
     val pendingQuestionPrompt: String? = null,
     val activeReferenceImageId: String? = null,
     val error: String? = null

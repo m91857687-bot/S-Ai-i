@@ -11,6 +11,9 @@ interface Env {
   SUPABASE_SERVER_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
   ADMIN_EMAIL?: string;
+  TAVILY_API_KEY?: string;
+  BRAVE_SEARCH_API_KEY?: string;
+  SERPER_API_KEY?: string;
 }
 
 const CHAT_MODELS_FAST = [
@@ -114,6 +117,16 @@ export default {
         status: "online",
         hasAI: Boolean(env.AI),
         hasBrowser: Boolean(env.BROWSER),
+        hasWebSearch: true,
+        agentArchitecture: "multi-round-react-controller",
+        agentMaxRounds: 4,
+        webSearchProviders: [
+          ...(env.TAVILY_API_KEY ? ["tavily"] : []),
+          ...(env.BRAVE_SEARCH_API_KEY ? ["brave"] : []),
+          ...(env.SERPER_API_KEY ? ["serper"] : []),
+          "duckduckgo",
+          "wikipedia"
+        ],
         models: {
           chat: CHAT_MODELS_BALANCED[0],
           chatFast: CHAT_MODELS_FAST[0],
@@ -494,6 +507,7 @@ async function handleOrchestrate(request: Request, env: Env, uid: string, jwt: s
   const docs = rawAtt.filter((a: any) => isKind(a, "DOCUMENT") || isKind(a, "ARCHIVE"));
   const auds = rawAtt.filter((a: any) => isKind(a, "AUDIO"));
   const forceImg = Boolean(b.forceImageMode);
+  const forceWeb = Boolean(b.forceWebSearch);
 
   if ((!msg && !rawAtt.length && !b.explicitReferenceImage) || !cid || !rid) {
     return bad(400, "Missing request identifiers or empty message.");
@@ -510,7 +524,7 @@ async function handleOrchestrate(request: Request, env: Env, uid: string, jwt: s
       ])
     : [[], { memories: [], customInstructions: "", aboutMeEnabled: true, aboutMe: "" }];
   const history = serverHist.length ? serverHist : clientHist;
-  const tasks: any[] = [], genImgs: any[] = [], genFiles: any[] = [], resolved: any[] = [];
+  const tasks: any[] = [], genImgs: any[] = [], genFiles: any[] = [], resolved: any[] = [], webSources: any[] = [];
   let effectiveMsg = msg, visionText = "", docText = "";
 
   if (auds.length) {
@@ -533,12 +547,13 @@ async function handleOrchestrate(request: Request, env: Env, uid: string, jwt: s
       generatedImages: [],
       generatedFiles: [],
       resolvedAttachments: resolved,
+      webSources: [],
       pendingQuestionPrompt: (b.context && b.context.pendingQuestionPrompt) || null,
       activeReferenceImageId: (b.context && b.context.activeReferenceImageId) || null
     });
   }
 
-  const useAgent = imgs.length > 0 || docs.length > 0 || forceImg || needsToolAgent(effectiveMsg);
+  const useAgent = imgs.length > 0 || docs.length > 0 || forceImg || forceWeb || needsToolAgent(effectiveMsg);
 
   let reply = "";
   if (quranCtx && quranCtx.verified && quranCtx.wantsFile && !isImgIntent(effectiveMsg) && !isMemoryCue(effectiveMsg) && !quranCtx.wantsComment) {
@@ -588,113 +603,21 @@ async function handleOrchestrate(request: Request, env: Env, uid: string, jwt: s
       }
     }
 
-    if (imgs.length && !docs.length && !forceImg && visionText && (!effectiveMsg || (ocrMode && !isImgIntent(effectiveMsg) && !isFileIntent(effectiveMsg) && !isTextEditIntent(effectiveMsg) && !hasToolChainCue(effectiveMsg)))) {
+    if (imgs.length && !docs.length && !forceImg && !forceWeb && visionText && (!effectiveMsg || (ocrMode && !isImgIntent(effectiveMsg) && !isFileIntent(effectiveMsg) && !isTextEditIntent(effectiveMsg) && !hasToolChainCue(effectiveMsg) && !isWebSearchIntent(effectiveMsg)))) {
       reply = visionText;
     } else {
-      const plan = await runPlan({
-        msg: effectiveMsg, visionText, docText, history, pers, imgs, forceImg, quranCtx,
+      const loopOut = await runAgentLoop({
+        msg: effectiveMsg, visionText, docText, history, pers, imgs, forceImg, forceWeb, quranCtx,
         hasExplicitRef: Boolean(b.explicitReferenceImage),
-        recentTaskResults: Array.isArray(b.context && b.context.recentTaskResults) ? b.context.recentTaskResults.slice(-6) : []
+        recentTaskResults: Array.isArray(b.context && b.context.recentTaskResults) ? b.context.recentTaskResults.slice(-6) : [],
+        db, uid, tasks, resolved, genImgs, genFiles, webSources
       }, env);
-      tasks.push(taskRec("plan-1", "ORCHESTRATOR", plan.success, plan.reply || plan.error));
-      if (!plan.success && !plan.actions.length) return bad(502, plan.error || "تعذر معالجة الطلب.");
-      reply = await extractAndApplyPersDirective(plan.reply || "", db, uid, pers);
-
-      const execErrors: string[] = [], fileWarnings: string[] = [], acts: any[] = plan.actions.slice(0, 4);
-      const memSaveActs = acts.filter((a: any) => (a.type === "save_memory" || a.type === "memory") && a.content);
-      const memDelActs = acts.filter((a: any) => a.type === "delete_memory" && (a.query || a.memoryId));
-      const instrActs = acts.filter((a: any) => (a.type === "update_custom_instructions" || a.type === "custom_instructions") && typeof a.instructions === "string");
-      const aboutActs = acts.filter((a: any) => (a.type === "update_about_me" || a.type === "about_me") && typeof a.profileText === "string");
-
-      if (db.enabled) {
-        const persJobs: Promise<any>[] = [];
-        for (const a of memSaveActs) {
-          persJobs.push(db.post("/rest/v1/sai_memories?on_conflict=owner_id,memory_key", {
-            owner_id: uid, memory_key: `auto_${crypto.randomUUID()}`, content: String(a.content).slice(0, 2000),
-            category: String(a.category || "general").slice(0, 40), importance: Number(a.importance ?? 3) || 3, source: "model", enabled: true
-          }, "resolution=merge-duplicates,return=minimal"));
-        }
-        if (memDelActs.length && Array.isArray(pers.memories)) {
-          for (const a of memDelActs) {
-            const q = String(a.query || "").toLowerCase().trim();
-            const match = pers.memories.find((m: any) => (a.memoryId && m.id === a.memoryId) || (q && String(m.content || "").toLowerCase().includes(q)));
-            if (match && match.id) persJobs.push(db.req("DELETE", `/rest/v1/sai_memories?id=eq.${encodeURIComponent(String(match.id))}&owner_id=eq.${encodeURIComponent(uid)}`));
-          }
-        }
-        if (instrActs.length) {
-          const ins = String(instrActs[instrActs.length - 1].instructions || "").slice(0, 8000);
-          persJobs.push(db.post("/rest/v1/sai_custom_instructions?on_conflict=owner_id", { owner_id: uid, instructions: ins, enabled: Boolean(ins.trim()) }, "resolution=merge-duplicates,return=minimal"));
-        }
-        if (aboutActs.length && pers.aboutMeEnabled) {
-          const prof = String(aboutActs[aboutActs.length - 1].profileText || "").slice(0, 5000);
-          if (prof.trim()) persJobs.push(db.post("/rest/v1/sai_user_profiles?on_conflict=owner_id", { owner_id: uid, about_me_enabled: true, profile_text: prof }, "resolution=merge-duplicates,return=minimal"));
-        }
-        if (persJobs.length) await Promise.all(persJobs);
-      }
-
-      let editedTextResult = "";
-      const editActs = acts.filter((a: any) => a.type === "edit_text");
-      if (editActs.length) {
-        const ea = editActs[0];
-        const sourceText = String(ea.text || docText || visionText || effectiveMsg || "").slice(0, 12000);
-        const tr = await runTextEdit(`${ea.instruction || effectiveMsg}\n\nالنص:\n${sourceText}`, history, pers, env);
-        tasks.push(taskRec("text-edit-1", "CHAT_WRITING_CODE", tr.success, tr.text || tr.error));
-        if (tr.success && tr.text) {
-          editedTextResult = tr.text;
-          if (!reply || !acts.some((a: any) => a.type === "create_file")) reply = tr.text;
-        } else if (tr.error) {
-          execErrors.push(tr.error);
-        }
-      }
-
-      const workActs = acts.filter((a: any) => ["generate_image", "edit_image", "image", "create_file", "file"].includes(a.type));
-      await Promise.all(workActs.map(async (a: any, idx: number) => {
-        if (a.type === "generate_image" || a.type === "edit_image" || a.type === "image") {
-          const refList = selectRefImages(a, imgs, Boolean(b.explicitReferenceImage));
-          const ir = await runImage({
-            prompt: a.prompt || effectiveMsg || "Create a high quality detailed image.",
-            hi: Boolean(a.highQuality || isHighImg(effectiveMsg)),
-            attachments: refList,
-            parentRefId: refList[0]?.attachmentId || null
-          }, env);
-          tasks.push(taskRec(`image-${idx + 1}`, "IMAGE_GEN_EDIT", ir.success, ir.success ? (ir.tier === "pro" ? "🎨✨ تم تنفيذ الصورة الاحترافية" : "🎨 تم تنفيذ الصورة") : ir.error, refList.map((x: any) => x.attachmentId), ir.img ? [ir.img.attachmentId] : []));
-          if (ir.success && ir.img) genImgs.push(ir.img); else execErrors.push(ir.error || "تعذر إنشاء الصورة.");
-          return;
-        }
-
-        const fmt = VALID_FMTS.has(String(a.format || "").toLowerCase()) ? String(a.format).toLowerCase() : inferFmt(effectiveMsg);
-        const fr = await runFileGen(a.instruction || effectiveMsg, fmt, [{
-          title: (quranCtx && quranCtx.verified && quranCtx.title) || a.title || "",
-          verifiedDocSpec: quranCtx && quranCtx.verified ? quranCtx.verifiedDocSpec : null,
-          extraComment: quranCtx && quranCtx.verified && quranCtx.wantsComment ? (reply || "") : "",
-          editedText: editedTextResult.slice(0, 8000),
-          vision: visionText.slice(0, 6000),
-          docs: docText.slice(0, 10000)
-        }], env);
-        tasks.push(taskRec(`file-${idx + 1}`, "DOCUMENT_OCR", fr.success, fr.success ? fr.text : fr.error, [], fr.file ? [fr.file.attachmentId] : []));
-        if (fr.success && fr.file) {
-          genFiles.push(fr.file);
-          if (fr.text && fr.text.includes("⚠️")) fileWarnings.push(fr.text);
-        } else execErrors.push(fr.error || "تعذر إنشاء الملف.");
-      }));
-
-      if (workActs.length && !genImgs.length && !genFiles.length && !reply) {
-        return bad(502, execErrors[0] || "تعذر تنفيذ المطلوب.");
-      }
-      if (execErrors.length && (genImgs.length || genFiles.length || reply)) {
-        reply = [reply, `⚠️ ملاحظة: ${execErrors.join(" | ")}`].filter(Boolean).join("\n\n");
-      }
-      if (fileWarnings.length && !reply.includes("⚠️")) {
-        reply = [reply, ...fileWarnings].filter(Boolean).join("\n\n");
-      }
-      if (!reply) {
-        reply = genImgs.length
-          ? "🎨✨ تم تجهيز الصورة بنجاح!"
-          : (genFiles.length ? `📄✅ تم إنشاء الملف ${genFiles[0].fileName} بنجاح.` : (visionText || "✅ تمت المعالجة."));
-      }
+      if (loopOut.fatalError) return bad(502, loopOut.fatalError);
+      reply = loopOut.reply;
     }
   }
 
+  const dedupedSources = dedupeWebSources(webSources);
   const finalReplyText = cleanReplyFormatting(reply || "✅ تمت المعالجة.");
   const out = {
     success: true,
@@ -704,6 +627,7 @@ async function handleOrchestrate(request: Request, env: Env, uid: string, jwt: s
     generatedImages: genImgs,
     generatedFiles: genFiles,
     resolvedAttachments: resolved,
+    webSources: dedupedSources,
     pendingQuestionPrompt: (b.context && b.context.pendingQuestionPrompt) || null,
     activeReferenceImageId: genImgs[0] ? genImgs[0].attachmentId : (imgs[imgs.length - 1] ? imgs[imgs.length - 1].attachmentId : ((b.context && b.context.activeReferenceImageId) || null))
   };
@@ -814,43 +738,51 @@ function compressHistory(history: Array<{ role: string; content: string }>, maxT
   });
 }
 
-async function runPlan(ctx: any, env: Env): Promise<{ success: boolean; reply?: string; actions: any[]; error?: string }> {
+async function runPlan(ctx: any, env: Env): Promise<{ success: boolean; reply?: string; done?: boolean; actions: any[]; error?: string }> {
   const imgCatalog = (ctx.imgs || []).map((im: any, i: number) => `Image #${i + 1}: id="${im.attachmentId}", source=${im.origin}${im.sourceRole ? ", owner=" + im.sourceRole : ""}`).join(" | ");
+  const detectedUrls = extractUrls(ctx.msg);
   const sys = [
     IDENTITY_PROMPT,
-    "Role: S Ai Tool Controller. Pick 0-4 tools in JSON `actions`:",
+    "Role: S Ai Tool Controller (Autonomous Multi-Round ReAct Agent). Pick 0-4 tools in JSON `actions`:",
     '1. {"type":"generate_image","prompt":"detailed English FLUX prompt","highQuality":false} — New image. highQuality=true ONLY for pro/studio/4K/ad/ultra.',
     '2. {"type":"edit_image","referenceImageIds":["exact_id"],"prompt":"detailed English FLUX edit prompt","highQuality":false} — Edit specific image ID(s) only.',
     '3. {"type":"create_file","format":"docx|xlsx|pptx|pdf|csv|txt|py|js|ts|kt|java|html|css|sql|json","title":"string","instruction":"structured content or code/OCR"}',
     '4. {"type":"edit_text","instruction":"rewrite/fix/polish/summarize goal","text":"optional source"}',
     '5. {"type":"save_memory","content":"concise user fact"} | 6. {"type":"delete_memory","query":"match text"}',
     '7. {"type":"update_custom_instructions","instructions":"updated rules"} | 8. {"type":"update_about_me","profileText":"concise updated bio"}',
-    'Output ONLY valid JSON: {"reply":"concise direct answer in user language with emojis (NO ** markers)","actions":[...]}',
-    "Rules: Never mix image IDs; put full verbatim OCR in reply/file if extracted; use code ext for code exports; run compound steps together.",
+    '9. {"type":"web_search","query":"concise live search query","freshness":"day|week|month|any"} — Search the live web for current events, prices, weather, releases, docs, or facts.',
+    '10. {"type":"fetch_webpage","url":"https://..."} — Read readable text from a public URL or top search result.',
+    '11. {"type":"inspect_images","mode":"ocr|describe","instruction":"focused visual question or verbatim OCR"} — Re-inspect attached/reference images when needed.',
+    'Output ONLY valid JSON: {"reply":"concise direct answer in user language with emojis (NO ** markers)","done":true,"actions":[...]}',
+    "Rules: Never mix image IDs; if you call observation tools (web_search, fetch_webpage, inspect_images) and need their results before writing the final answer or creating files/editing images, set \"done\":false to receive [TOOL OBSERVATIONS] in the next round. When citing web facts, include full https:// URLs. Put full verbatim OCR in reply/file if extracted; use code ext for code exports; run compound steps together.",
     ...persLines(ctx.pers, ctx.msg, false)
   ];
 
   const userParts = [
     `User request: ${ctx.msg || "(Process attachment)"}`,
-    `Flags: hasImages=${ctx.imgs.length > 0}, forceImageMode=${ctx.forceImg}, explicitEdit=${ctx.hasExplicitRef}, wantProImage=${isHighImg(ctx.msg)}`,
+    `Flags: hasImages=${ctx.imgs.length > 0}, forceImageMode=${ctx.forceImg}, forceWebSearch=${Boolean(ctx.forceWeb)}, explicitEdit=${ctx.hasExplicitRef}, wantProImage=${isHighImg(ctx.msg)}, round=${ctx.round || 1}/4`,
     `Available Images: ${imgCatalog || "None"}`
   ];
+  if (detectedUrls.length) {
+    userParts.push(`URLs in request: ${detectedUrls.join(", ")}`);
+  }
   if (ctx.recentTaskResults && ctx.recentTaskResults.length) {
     userParts.push(`Recent Tools Executed:\n${ctx.recentTaskResults.map((t: any) => `- ${t.role}: ${t.summary || ""} (outputs: ${(t.outputAttachmentIds || []).join(",")})`).join("\n")}`);
   }
   if (ctx.visionText) userParts.push(`Vision / OCR Analysis:\n${ctx.visionText.slice(0, 6500)}`);
   if (ctx.docText) userParts.push(`Extracted Document Content:\n${ctx.docText.slice(0, 9500)}`);
+  if (ctx.observationsText) userParts.push(`TOOL OBSERVATIONS FROM PREVIOUS ROUNDS:\n${ctx.observationsText.slice(0, 10000)}`);
   if (ctx.quranCtx && ctx.quranCtx.verified) {
     userParts.push(`VERIFIED_QURAN_SOURCE (${ctx.quranCtx.source}):\n${ctx.quranCtx.fullText}`);
   }
 
-  const isCompoundPlan = hasToolChainCue(ctx.msg) || (ctx.imgs || []).length > 1 || ((ctx.imgs || []).length > 0 && Boolean(ctx.docText));
+  const isCompoundPlan = (ctx.round || 1) > 1 || Boolean(ctx.forceWeb) || isWebSearchIntent(ctx.msg) || hasToolChainCue(ctx.msg) || (ctx.imgs || []).length > 1 || ((ctx.imgs || []).length > 0 && Boolean(ctx.docText));
   const planModels = isCompoundPlan ? CHAT_MODELS_DEEP : CHAT_MODELS_BALANCED;
   const planHistory = compressHistory(ctx.history, 8, 3, 1200, 220);
-  const res = await runModelChain(planModels, [{ role: "system", content: sys.join("\n") }, ...planHistory, { role: "user", content: userParts.join("\n\n") }], env, true, 1500, { repetition_penalty: 1.12, reasoningEffort: "low" });
+  const res = await runModelChain(planModels, [{ role: "system", content: sys.join("\n") }, ...planHistory, { role: "user", content: userParts.join("\n\n") }], env, true, 1600, { repetition_penalty: 1.12, reasoningEffort: "low" });
   if (!res.success || !res.text) {
     const em = buildFallbackActions(ctx);
-    return em.length ? { success: true, reply: ctx.visionText || "", actions: em } : { success: false, error: res.error, actions: [] };
+    return em.length ? { success: true, reply: ctx.visionText || "", done: true, actions: em } : { success: false, error: res.error, done: true, actions: [] };
   }
   const parsed = parsePlanJson(res.text);
   if (parsed) {
@@ -861,9 +793,210 @@ async function runPlan(ctx: any, env: Env): Promise<{ success: boolean; reply?: 
         ? { type: "edit_image", referenceImageIds: refIds, prompt: [ctx.msg, ctx.visionText ? `Reference: ${ctx.visionText.slice(0, 500)}` : ""].filter(Boolean).join(". "), highQuality: isHighImg(ctx.msg) }
         : { type: "generate_image", prompt: ctx.msg || "High quality detailed image", highQuality: isHighImg(ctx.msg) });
     }
-    return { success: true, reply: String(parsed.reply || "").trim(), actions };
+    const explicitDone = typeof parsed.done === "boolean" ? parsed.done : undefined;
+    return { success: true, reply: String(parsed.reply || "").trim(), done: explicitDone, actions };
   }
-  return { success: true, reply: res.text, actions: buildFallbackActions(ctx) };
+  return { success: true, reply: res.text, done: true, actions: buildFallbackActions(ctx) };
+}
+
+async function runAgentLoop(ctx: any, env: Env): Promise<{ fatalError: string | null; reply: string }> {
+  const MAX_ROUNDS = 4;
+  const observations: string[] = [];
+  let visionText = ctx.visionText || "";
+  let editedTextResult = "";
+  let finalReply = "";
+  const execErrors: string[] = [], fileWarnings: string[] = [], pendingTerminal: any[] = [];
+
+  for (let round = 1; round <= MAX_ROUNDS; round++) {
+    const plan = await runPlan({
+      ...ctx,
+      round,
+      visionText,
+      observationsText: observations.join("\n\n")
+    }, env);
+    ctx.tasks.push(taskRec(`plan-${round}`, "ORCHESTRATOR", plan.success, plan.reply || plan.error));
+    if (!plan.success && !plan.actions.length) {
+      if (observations.length && finalReply) break;
+      return { fatalError: plan.error || "تعذر معالجة الطلب.", reply: "" };
+    }
+    const candidateReply = await extractAndApplyPersDirective(plan.reply || "", ctx.db, ctx.uid, ctx.pers);
+    if (candidateReply) finalReply = candidateReply;
+
+    let acts: any[] = plan.actions.slice(0, 6);
+    if (
+      round === 1 &&
+      (ctx.forceWeb || isWebSearchIntent(ctx.msg)) &&
+      ctx.webSources.length === 0 &&
+      !acts.some((a: any) => a.type === "web_search" || a.type === "fetch_webpage") &&
+      !ctx.forceImg
+    ) {
+      const urls = extractUrls(ctx.msg);
+      if (urls.length) {
+        acts = [{ type: "fetch_webpage", url: urls[0] }, ...acts];
+      } else {
+        acts = [{ type: "web_search", query: cleanSearchQuery(ctx.msg) || ctx.msg }, ...acts];
+      }
+    }
+
+    await applyMemoryAndPersActions(acts, ctx.db, ctx.uid, ctx.pers);
+
+    const obsActs = acts.filter((a: any) => a.type === "web_search" || a.type === "fetch_webpage" || a.type === "inspect_images");
+    const editActs = acts.filter((a: any) => a.type === "edit_text");
+    const workActs = acts.filter((a: any) => ["generate_image", "edit_image", "image", "create_file", "file"].includes(a.type));
+
+    const roundObs: string[] = [];
+    if (obsActs.length) {
+      await Promise.all(obsActs.map(async (a: any, idx: number) => {
+        if (a.type === "web_search") {
+          const q = cleanSearchQuery(a.query || ctx.msg) || ctx.msg;
+          const sr = await runWebSearch(q, { freshness: a.freshness || "any" }, env);
+          ctx.tasks.push(taskRec(`web-${round}-${idx + 1}`, "WEB_SEARCH", sr.success, sr.success ? `🌐 تم البحث (${sr.results.length} نتائج): ${q}` : (sr.error || "لم يتم العثور على نتائج")));
+          if (sr.results.length) {
+            for (const item of sr.results) ctx.webSources.push(item);
+            roundObs.push(`[WEB_SEARCH "${q}" via ${sr.provider}]:\n` + sr.results.map((r: any, rIdx: number) => `${rIdx + 1}. ${r.title}\nURL: ${r.url}${r.snippet ? `\nSnippet: ${r.snippet}` : ""}`).join("\n\n"));
+          } else {
+            roundObs.push(`[WEB_SEARCH "${q}"]: No results returned (${sr.error || "empty"}).`);
+          }
+          return;
+        }
+        if (a.type === "fetch_webpage") {
+          const u = String(a.url || "").trim();
+          const pr = await fetchWebpage(u, env);
+          ctx.tasks.push(taskRec(`fetch-${round}-${idx + 1}`, "WEB_SEARCH", pr.success, pr.success ? `🌐 تمت قراءة الصفحة: ${pr.title || u}` : (pr.error || "تعذر فتح الرابط")));
+          if (pr.success && pr.text) {
+            ctx.webSources.push({ title: pr.title || u, url: pr.url, snippet: pr.text.slice(0, 220) });
+            roundObs.push(`[FETCH_WEBPAGE ${pr.url}${pr.title ? ` — ${pr.title}` : ""}]:\n${pr.text}`);
+          } else {
+            roundObs.push(`[FETCH_WEBPAGE ${u}]: Failed (${pr.error || "empty"}).`);
+          }
+          return;
+        }
+        if (a.type === "inspect_images") {
+          const targets = selectRefImages({ ...a, useReferenceImage: true }, ctx.imgs, ctx.hasExplicitRef);
+          const pick = targets.length ? targets : ctx.imgs;
+          if (!pick.length) {
+            roundObs.push("[INSPECT_IMAGES]: No images available.");
+            return;
+          }
+          const isOcr = a.mode === "ocr" || isOcrIntent(a.instruction || ctx.msg);
+          const vr = await runVision(buildVisionPrompt(a.instruction || ctx.msg, pick, isOcr), pick, env);
+          ctx.tasks.push(taskRec(`vision-${round}-${idx + 1}`, "VISION", vr.success, vr.text || vr.error, pick.map((x: any) => x.attachmentId)));
+          if (vr.success && vr.text) {
+            visionText = vr.text;
+            for (const im of pick) ctx.resolved.push({ attachmentId: im.attachmentId, kind: "IMAGE", summary: vr.text.slice(0, 1200) });
+            roundObs.push(`[INSPECT_IMAGES (${isOcr ? "OCR" : "VISION"})]:\n${vr.text}`);
+          } else {
+            roundObs.push(`[INSPECT_IMAGES]: Failed (${vr.error || "vision error"}).`);
+          }
+        }
+      }));
+    }
+
+    if (editActs.length) {
+      const ea = editActs[0];
+      const sourceText = String(ea.text || ctx.docText || visionText || ctx.msg || "").slice(0, 12000);
+      const tr = await runTextEdit(`${ea.instruction || ctx.msg}\n\nالنص:\n${sourceText}`, ctx.history, ctx.pers, env);
+      ctx.tasks.push(taskRec(`text-edit-${round}`, "CHAT_WRITING_CODE", tr.success, tr.text || tr.error));
+      if (tr.success && tr.text) {
+        editedTextResult = tr.text;
+        roundObs.push(`[EDIT_TEXT RESULT]:\n${tr.text}`);
+        if (!finalReply || !workActs.some((w: any) => w.type === "create_file" || w.type === "file")) finalReply = tr.text;
+      } else if (tr.error) {
+        execErrors.push(tr.error);
+      }
+    }
+
+    for (const w of workActs) pendingTerminal.push(w);
+
+    const hasObs = roundObs.length > 0;
+    const shouldContinue = round < MAX_ROUNDS && (plan.done === false || (hasObs && !workActs.length));
+    if (roundObs.length) observations.push(`--- Round ${round} Observations ---\n${roundObs.join("\n\n")}`);
+
+    if (!shouldContinue) break;
+  }
+
+  const webContextSummary = ctx.webSources.length
+    ? ctx.webSources.slice(0, 6).map((s: any) => `${s.title} (${s.url}): ${s.snippet || ""}`).join("\n")
+    : "";
+
+  await Promise.all(pendingTerminal.slice(0, 4).map(async (a: any, idx: number) => {
+    if (a.type === "generate_image" || a.type === "edit_image" || a.type === "image") {
+      const refList = selectRefImages(a, ctx.imgs, ctx.hasExplicitRef);
+      const ir = await runImage({
+        prompt: a.prompt || ctx.msg || "Create a high quality detailed image.",
+        hi: Boolean(a.highQuality || isHighImg(ctx.msg)),
+        attachments: refList,
+        parentRefId: refList[0]?.attachmentId || null
+      }, env);
+      ctx.tasks.push(taskRec(`image-${idx + 1}`, "IMAGE_GEN_EDIT", ir.success, ir.success ? (ir.tier === "pro" ? "🎨✨ تم تنفيذ الصورة الاحترافية" : "🎨 تم تنفيذ الصورة") : ir.error, refList.map((x: any) => x.attachmentId), ir.img ? [ir.img.attachmentId] : []));
+      if (ir.success && ir.img) ctx.genImgs.push(ir.img); else execErrors.push(ir.error || "تعذر إنشاء الصورة.");
+      return;
+    }
+
+    const fmt = VALID_FMTS.has(String(a.format || "").toLowerCase()) ? String(a.format).toLowerCase() : inferFmt(ctx.msg);
+    const fr = await runFileGen(a.instruction || ctx.msg, fmt, [{
+      title: (ctx.quranCtx && ctx.quranCtx.verified && ctx.quranCtx.title) || a.title || "",
+      verifiedDocSpec: ctx.quranCtx && ctx.quranCtx.verified ? ctx.quranCtx.verifiedDocSpec : null,
+      extraComment: ctx.quranCtx && ctx.quranCtx.verified && ctx.quranCtx.wantsComment ? (finalReply || "") : "",
+      editedText: editedTextResult.slice(0, 8000),
+      vision: visionText.slice(0, 6000),
+      docs: (ctx.docText || "").slice(0, 10000),
+      webSources: webContextSummary.slice(0, 6000)
+    }], env);
+    ctx.tasks.push(taskRec(`file-${idx + 1}`, "DOCUMENT_OCR", fr.success, fr.success ? fr.text : fr.error, [], fr.file ? [fr.file.attachmentId] : []));
+    if (fr.success && fr.file) {
+      ctx.genFiles.push(fr.file);
+      if (fr.text && fr.text.includes("⚠️")) fileWarnings.push(fr.text);
+    } else execErrors.push(fr.error || "تعذر إنشاء الملف.");
+  }));
+
+  if (pendingTerminal.length && !ctx.genImgs.length && !ctx.genFiles.length && !finalReply) {
+    return { fatalError: execErrors[0] || "تعذر تنفيذ المطلوب.", reply: "" };
+  }
+  if (execErrors.length && (ctx.genImgs.length || ctx.genFiles.length || finalReply)) {
+    finalReply = [finalReply, `⚠️ ملاحظة: ${execErrors.join(" | ")}`].filter(Boolean).join("\n\n");
+  }
+  if (fileWarnings.length && !finalReply.includes("⚠️")) {
+    finalReply = [finalReply, ...fileWarnings].filter(Boolean).join("\n\n");
+  }
+  if (!finalReply) {
+    finalReply = ctx.genImgs.length
+      ? "🎨✨ تم تجهيز الصورة بنجاح!"
+      : (ctx.genFiles.length ? `📄✅ تم إنشاء الملف ${ctx.genFiles[0].fileName} بنجاح.` : (visionText || "✅ تمت المعالجة."));
+  }
+  return { fatalError: null, reply: finalReply };
+}
+
+async function applyMemoryAndPersActions(acts: any[], db: any, uid: string, pers: any): Promise<void> {
+  if (!db || !db.enabled || !acts.length) return;
+  const memSaveActs = acts.filter((a: any) => (a.type === "save_memory" || a.type === "memory") && a.content);
+  const memDelActs = acts.filter((a: any) => a.type === "delete_memory" && (a.query || a.memoryId));
+  const instrActs = acts.filter((a: any) => (a.type === "update_custom_instructions" || a.type === "custom_instructions") && typeof a.instructions === "string");
+  const aboutActs = acts.filter((a: any) => (a.type === "update_about_me" || a.type === "about_me") && typeof a.profileText === "string");
+
+  const persJobs: Promise<any>[] = [];
+  for (const a of memSaveActs) {
+    persJobs.push(db.post("/rest/v1/sai_memories?on_conflict=owner_id,memory_key", {
+      owner_id: uid, memory_key: `auto_${crypto.randomUUID()}`, content: String(a.content).slice(0, 2000),
+      category: String(a.category || "general").slice(0, 40), importance: Number(a.importance ?? 3) || 3, source: "model", enabled: true
+    }, "resolution=merge-duplicates,return=minimal"));
+  }
+  if (memDelActs.length && Array.isArray(pers.memories)) {
+    for (const a of memDelActs) {
+      const q = String(a.query || "").toLowerCase().trim();
+      const match = pers.memories.find((m: any) => (a.memoryId && m.id === a.memoryId) || (q && String(m.content || "").toLowerCase().includes(q)));
+      if (match && match.id) persJobs.push(db.req("DELETE", `/rest/v1/sai_memories?id=eq.${encodeURIComponent(String(match.id))}&owner_id=eq.${encodeURIComponent(uid)}`));
+    }
+  }
+  if (instrActs.length) {
+    const ins = String(instrActs[instrActs.length - 1].instructions || "").slice(0, 8000);
+    persJobs.push(db.post("/rest/v1/sai_custom_instructions?on_conflict=owner_id", { owner_id: uid, instructions: ins, enabled: Boolean(ins.trim()) }, "resolution=merge-duplicates,return=minimal"));
+  }
+  if (aboutActs.length && pers.aboutMeEnabled) {
+    const prof = String(aboutActs[aboutActs.length - 1].profileText || "").slice(0, 5000);
+    if (prof.trim()) persJobs.push(db.post("/rest/v1/sai_user_profiles?on_conflict=owner_id", { owner_id: uid, about_me_enabled: true, profile_text: prof }, "resolution=merge-duplicates,return=minimal"));
+  }
+  if (persJobs.length) await Promise.all(persJobs);
 }
 
 function parsePlanJson(raw: string): any {
@@ -880,6 +1013,11 @@ function parsePlanJson(raw: string): any {
 
 function buildFallbackActions(ctx: any): any[] {
   const acts: any[] = [];
+  if (ctx.forceWeb || isWebSearchIntent(ctx.msg)) {
+    const urls = extractUrls(ctx.msg);
+    if (urls.length) acts.push({ type: "fetch_webpage", url: urls[0] });
+    else acts.push({ type: "web_search", query: cleanSearchQuery(ctx.msg) || ctx.msg });
+  }
   if (ctx.forceImg || isImgIntent(ctx.msg)) {
     const useRef = ctx.imgs.length && (ctx.hasExplicitRef || hasRefCue(ctx.msg));
     acts.push(useRef
@@ -973,7 +1111,7 @@ async function runImage(req: { prompt: string; hi: boolean; attachments: any[]; 
   let last = "";
   for (const refs of attempts) {
     for (const m of models) {
-      if (refs.length > 0 && (m.includes("flux-1-schnell") || m.includes("lucid-origin") || m.includes("flux-2-dev"))) continue;
+      if (refs.length > 0 && (m.includes("flux-1-schnell") || m.includes("lucid-origin"))) continue;
       try {
         let rawResp: any;
         if (m.includes("flux-1-schnell")) {
@@ -1449,7 +1587,295 @@ const isCodeExportIntent = (t: string) => (/\.(py|js|jsx|ts|tsx|kt|kts|java|html
 const isFileIntent = (t: string) => isDocFileIntent(t) || isCodeExportIntent(t);
 const isMemoryCue = (t: string) => /(?:^|[^\p{L}\p{N}_])(remember|don't forget|forget that|save memory|delete memory|تذكر|احفظ أن|احفظ ان|خزّن|انسى|امسح من الذاكرة|احذف من الذاكرة)(?=$|[^\p{L}\p{N}_])/iu.test(String(t || ""));
 const hasToolChainCue = (t: string) => /(?:^|[^\p{L}\p{N}_])(ثم|وبعدين|وأيضاً|وايضا|وأنشئ|وانشئ|واكتب|وحول|وحوّل|وصدّ?ر(?:ه|ها)?|then|and then|also create|and make|and export)(?=$|[^\p{L}\p{N}_])/iu.test(String(t || ""));
-const needsToolAgent = (t: string) => isImgIntent(t) || isFileIntent(t) || isMemoryCue(t) || isOcrIntent(t) || hasToolChainCue(t);
+const isWebSearchIntent = (t: string): boolean => {
+  const s = String(t || "").trim();
+  if (!s) return false;
+  if (extractUrls(s).length > 0) return true;
+  return /(?:^|[^\p{L}\p{N}_])(ابحث|بحث في الويب|بحث في النت|في الانترنت|في الإنترنت|في الويب|من الإنترنت|من الانترنت|من الويب|قوقل|جوجل|أخبار|آخر الأخبار|اخبار اليوم|سعر|أسعار|سعر الصرف|سعر الدولار|سعر الذهب|بيتكوين|الطقس|حالة الطقس|درجة الحرارة|مباراة|جدول مباريات|نتيجة مباراة|العملات|أحدث إصدار|اخر اصدار|تحديثات|اليوم|حاليا|حالياً|2025|2026|2027|search web|search online|search the internet|look up|latest news|current price|weather today|exchange rate|release date|documentation|changelog|who won)(?=$|[^\p{L}\p{N}_])/iu.test(s);
+};
+const needsToolAgent = (t: string) => isImgIntent(t) || isFileIntent(t) || isMemoryCue(t) || isOcrIntent(t) || hasToolChainCue(t) || isWebSearchIntent(t);
+
+function extractUrls(text: string): string[] {
+  const matches = String(text || "").match(/https?:\/\/[^\s<>"')\]،؛]+/gi) || [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of matches) {
+    const cleaned = raw.replace(/[.,;:!?،؛]+$/g, "");
+    if (isSafePublicUrl(cleaned) && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+      if (out.length >= 3) break;
+    }
+  }
+  return out;
+}
+
+function isSafePublicUrl(rawUrl: any): boolean {
+  try {
+    const u = new URL(String(rawUrl || "").trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    if (u.username || u.password) return false;
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".home") || host.endsWith(".arpa")) return false;
+    if (host === "::1" || host === "::" || host.startsWith("fe80:") || host.startsWith("fc00:") || host.startsWith("fd") || host.startsWith("::ffff:")) return false;
+    if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false;
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]), b = Number(ipv4[2]);
+      if (a === 10 || a === 127 || a === 0) return false;
+      if (a === 169 && b === 254) return false;
+      if (a === 192 && b === 168) return false;
+      if (a === 172 && b >= 16 && b <= 31) return false;
+      if (a === 100 && b >= 64 && b <= 127) return false;
+      if (a >= 224) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function cleanSearchQuery(raw: any): string {
+  return String(raw || "")
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/(?:ابحث لي عن|ابحث عن|ابحث في الويب عن|ابحث في الإنترنت عن|ابحث في الانترنت عن|search the web for|search online for|look up)\s*/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 220);
+}
+
+function stripHtmlToText(html: any): string {
+  return decodeHtmlEntities(
+    String(html || "")
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+      .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+      .replace(/<\/(p|div|li|h[1-6]|tr|br|section|article)>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+  )
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s+/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function decodeHtmlEntities(s: any): string {
+  return String(s || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+function unwrapDdgHref(rawHref: any): string {
+  let href = decodeHtmlEntities(String(rawHref || "").trim());
+  if (href.startsWith("//")) href = `https:${href}`;
+  try {
+    if (href.includes("duckduckgo.com/l/")) {
+      const parsed = new URL(href.startsWith("http") ? href : `https://duckduckgo.com${href}`);
+      const uddg = parsed.searchParams.get("uddg");
+      if (uddg) return decodeURIComponent(uddg);
+    }
+  } catch {}
+  return href;
+}
+
+function dedupeWebSources(list: any): Array<{ title: string; url: string; snippet: string | null }> {
+  const seen = new Set<string>();
+  const out: Array<{ title: string; url: string; snippet: string | null }> = [];
+  for (const item of Array.isArray(list) ? list : []) {
+    if (!item || !item.url || !isSafePublicUrl(item.url)) continue;
+    const key = String(item.url).replace(/\/+$/, "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      title: String(item.title || item.url).trim().slice(0, 180),
+      url: String(item.url).trim(),
+      snippet: item.snippet ? String(item.snippet).trim().slice(0, 320) : null
+    });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+async function fetchTimed(url: string, init: RequestInit = {}, timeoutMs = 6500): Promise<Response> {
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    return await fetch(url, { ...init, ...(ctrl ? { signal: ctrl.signal } : {}) });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function searchDuckDuckGoHtml(q: string): Promise<Array<{ title: string; url: string; snippet: string }>> {
+  const out: Array<{ title: string; url: string; snippet: string }> = [];
+  try {
+    const r = await fetchTimed(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`, {
+      headers: { "user-agent": "Mozilla/5.0 (compatible; SAiBot/2.0)", accept: "text/html" }
+    });
+    if (r.ok) {
+      const html = await r.text();
+      const blocks = html.split(/class="result\b/i).slice(1, 10);
+      for (const blk of blocks) {
+        const aMatch = blk.match(/class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+        if (!aMatch) continue;
+        const url = unwrapDdgHref(aMatch[1]);
+        if (!isSafePublicUrl(url)) continue;
+        const title = stripHtmlToText(aMatch[2]);
+        const snMatch = blk.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|div)>/i);
+        const snippet = snMatch ? stripHtmlToText(snMatch[1]) : "";
+        out.push({ title: title || url, url, snippet });
+      }
+    }
+  } catch {}
+  if (out.length) return out;
+  try {
+    const r2 = await fetchTimed(`https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(q)}`, {
+      headers: { "user-agent": "Mozilla/5.0 (compatible; SAiBot/2.0)", accept: "text/html" }
+    });
+    if (r2.ok) {
+      const html2 = await r2.text();
+      const linkRe = /<a[^>]*class="result-link"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = linkRe.exec(html2)) !== null && out.length < 6) {
+        const url = unwrapDdgHref(m[1]);
+        if (isSafePublicUrl(url)) out.push({ title: stripHtmlToText(m[2]) || url, url, snippet: "" });
+      }
+    }
+  } catch {}
+  return out;
+}
+
+async function searchDdgInstantAndWiki(q: string): Promise<Array<{ title: string; url: string; snippet: string }>> {
+  const hasAr = /[\u0600-\u06FF]/.test(q);
+  const wikiHost = hasAr ? "ar.wikipedia.org" : "en.wikipedia.org";
+  const [iaRes, wikiRes]: [any, any] = await Promise.all([
+    fetchTimed(`https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    fetchTimed(`https://${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(q)}&limit=4&namespace=0&format=json`, {
+      headers: { "user-agent": "SAiBot/2.0" }
+    }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+  ]);
+  const out: Array<{ title: string; url: string; snippet: string }> = [];
+  if (iaRes && typeof iaRes === "object") {
+    if (iaRes.AbstractText && iaRes.AbstractURL && isSafePublicUrl(iaRes.AbstractURL)) {
+      out.push({ title: iaRes.Heading || q, url: iaRes.AbstractURL, snippet: String(iaRes.AbstractText) });
+    }
+    const topics = Array.isArray(iaRes.RelatedTopics) ? iaRes.RelatedTopics : [];
+    for (const t of topics.slice(0, 4)) {
+      if (t && t.FirstURL && t.Text && isSafePublicUrl(t.FirstURL)) {
+        out.push({ title: String(t.Text).split(" - ")[0].slice(0, 120), url: t.FirstURL, snippet: String(t.Text) });
+      }
+    }
+  }
+  if (Array.isArray(wikiRes) && Array.isArray(wikiRes[1]) && Array.isArray(wikiRes[3])) {
+    for (let i = 0; i < wikiRes[1].length && i < 4; i++) {
+      const url = wikiRes[3][i];
+      if (isSafePublicUrl(url)) {
+        out.push({ title: String(wikiRes[1][i] || url), url, snippet: String((wikiRes[2] && wikiRes[2][i]) || "") });
+      }
+    }
+  }
+  return out;
+}
+
+async function runWebSearch(query: string, _opts: any, env: Env) {
+  const q = cleanSearchQuery(query) || String(query || "").trim();
+  if (!q) return { success: false, query: "", provider: "none", results: [] as any[], error: "Empty search query" };
+
+  if (env.TAVILY_API_KEY) {
+    try {
+      const r = await fetchTimed("https://api.tavily.com/search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ api_key: env.TAVILY_API_KEY, query: q, max_results: 6, include_answer: false })
+      }, 7000);
+      if (r.ok) {
+        const j: any = await r.json();
+        const res = dedupeWebSources((j && j.results ? j.results : []).map((x: any) => ({ title: x.title, url: x.url, snippet: x.content })));
+        if (res.length) return { success: true, query: q, provider: "tavily", results: res };
+      }
+    } catch {}
+  }
+
+  if (env.BRAVE_SEARCH_API_KEY) {
+    try {
+      const r = await fetchTimed(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=6`, {
+        headers: { Accept: "application/json", "X-Subscription-Token": env.BRAVE_SEARCH_API_KEY }
+      }, 7000);
+      if (r.ok) {
+        const j: any = await r.json();
+        const webResults = j && j.web && Array.isArray(j.web.results) ? j.web.results : [];
+        const res = dedupeWebSources(webResults.map((x: any) => ({ title: x.title, url: x.url, snippet: x.description })));
+        if (res.length) return { success: true, query: q, provider: "brave", results: res };
+      }
+    } catch {}
+  }
+
+  if (env.SERPER_API_KEY) {
+    try {
+      const r = await fetchTimed("https://google.serper.dev/search", {
+        method: "POST",
+        headers: { "content-type": "application/json", "X-API-KEY": env.SERPER_API_KEY },
+        body: JSON.stringify({ q, num: 6 })
+      }, 7000);
+      if (r.ok) {
+        const j: any = await r.json();
+        const res = dedupeWebSources((j && j.organic ? j.organic : []).map((x: any) => ({ title: x.title, url: x.link, snippet: x.snippet })));
+        if (res.length) return { success: true, query: q, provider: "serper", results: res };
+      }
+    } catch {}
+  }
+
+  const [ddgRes, iaWikiRes] = await Promise.all([searchDuckDuckGoHtml(q), searchDdgInstantAndWiki(q)]);
+  const combined = dedupeWebSources([...ddgRes, ...iaWikiRes]);
+  return {
+    success: combined.length > 0,
+    query: q,
+    provider: ddgRes.length ? "duckduckgo" : (iaWikiRes.length ? "wikipedia-instant" : "none"),
+    results: combined,
+    error: combined.length ? null : "No public web search results found"
+  };
+}
+
+async function fetchWebpage(rawUrl: string, env: Env) {
+  if (!isSafePublicUrl(rawUrl)) {
+    return { success: false, url: String(rawUrl || ""), title: "", text: "", error: "Blocked unsafe or private URL." };
+  }
+  try {
+    const r = await fetchTimed(rawUrl, {
+      headers: { "user-agent": "Mozilla/5.0 (compatible; SAiBot/2.0)", accept: "text/html,application/xhtml+xml,text/plain,application/json" }
+    }, 7500);
+    if (!r.ok) {
+      return { success: false, url: rawUrl, title: "", text: "", error: `HTTP ${r.status}` };
+    }
+    const ct = String(r.headers.get("content-type") || "").toLowerCase();
+    const rawBody = await r.text();
+    if (ct.includes("application/json")) {
+      return { success: true, url: rawUrl, title: rawUrl, text: rawBody.slice(0, 6500) };
+    }
+    const titleMatch = rawBody.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const title = titleMatch ? stripHtmlToText(titleMatch[1]).slice(0, 180) : rawUrl;
+    const text = stripHtmlToText(rawBody).slice(0, 6500);
+    if (text.length < 80 && env && env.BROWSER && typeof env.BROWSER.quickAction === "function") {
+      try {
+        const br: Response = await env.BROWSER.quickAction("markdown", { url: rawUrl });
+        if (br && br.ok) {
+          const md = await br.text();
+          if (md && md.trim().length > text.length) return { success: true, url: rawUrl, title, text: md.trim().slice(0, 6500) };
+        }
+      } catch {}
+    }
+    return { success: Boolean(text), url: rawUrl, title, text, error: text ? null : "Empty page content" };
+  } catch (e: unknown) {
+    return { success: false, url: rawUrl, title: "", text: "", error: e instanceof Error && e.message ? e.message : "Fetch failed" };
+  }
+}
 const inferFmt = (t: string) => /\.(py)\b|ملف بايثون|كود بايثون|بايثون|export python/i.test(t) ? "py" : /\.(kt)\b|كوتلن|kotlin/i.test(t) ? "kt" : /\.(js)\b|javascript|جافا سكربت/i.test(t) ? "js" : /\.(ts)\b|typescript/i.test(t) ? "ts" : /\.(html)\b|صفح[ةه] ويب|html/i.test(t) ? "html" : /\.(css)\b|\bcss\b/i.test(t) ? "css" : /\.(sql)\b|\bsql\b/i.test(t) ? "sql" : /\.(json)\b|\bjson\b/i.test(t) ? "json" : /\.(java)\b|\bjava\b|جافا/i.test(t) ? "java" : /\.(dart)\b|\bdart\b/i.test(t) ? "dart" : /\.(cpp)\b|c\+\+/i.test(t) ? "cpp" : /\.(php)\b|\bphp\b/i.test(t) ? "php" : /\.(xml)\b|\bxml\b/i.test(t) ? "xml" : /\.(yml|yaml)\b|\byaml\b/i.test(t) ? "yaml" : /\.(md)\b|markdown/i.test(t) ? "md" : /pptx|powerpoint|عرض تقديمي|شرائح|بوربوينت/i.test(t) ? "pptx" : /xlsx|excel|اكسل|إكسل|جدول/i.test(t) ? "xlsx" : /pdf|بي دي اف/i.test(t) ? "pdf" : /csv/i.test(t) ? "csv" : /txt|ملف نصي/i.test(t) ? "txt" : "docx";
 const taskRec = (taskId: string, role: string, okFlag: boolean, s: any, inputAttachmentIds: string[] = [], outputAttachmentIds: string[] = []) => ({ taskId, role, executionMode: "SEQUENTIAL", status: okFlag ? "COMPLETED" : "FAILED", dependsOnTaskIds: [], inputAttachmentIds, outputAttachmentIds, summary: s ? String(s).slice(0, 1000) : null });
 const isKind = (a: any, k: string) => Boolean(a && typeof a === "object" && (String(a.kind || "").toUpperCase() === k || (k === "IMAGE" && String(a.mimeType || "").toLowerCase().startsWith("image/")) || (k === "AUDIO" && String(a.mimeType || "").toLowerCase().startsWith("audio/"))));

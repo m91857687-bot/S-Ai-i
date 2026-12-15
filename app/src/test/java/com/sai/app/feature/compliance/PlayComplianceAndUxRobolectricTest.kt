@@ -166,7 +166,12 @@ class PlayComplianceAndUxRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("chat_ai_disclaimer").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_ai_disclaimer").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_disclaimer_info_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Close").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, composeRule.onAllNodesWithTag("chat_disclaimer_info_dialog").fetchSemanticsNodes().size)
 
         composeRule.onNodeWithTag("chat_input").performTextInput("Original prompt")
         composeRule.onNodeWithTag("chat_send_button").performClick()

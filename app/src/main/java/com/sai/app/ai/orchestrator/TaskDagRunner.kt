@@ -16,6 +16,7 @@ enum class TaskExecutionPhase {
     CREATING_IMAGE,
     ANALYZING_FILES,
     ANALYZING_IMAGES,
+    SEARCHING_WEB,
     THINKING,
     PREPARING_RESULTS,
     COMPLETED
@@ -86,6 +87,7 @@ class TaskDagRunner(
         candidateContextImage: ReferenceImagePayload?,
         recentContextImages: List<ReferenceImagePayload> = emptyList(),
         forceImageMode: Boolean,
+        forceWebSearch: Boolean = false,
         contextState: ContextStatePayload,
         history: List<OrchestratorHistoryMessage>,
         onProgress: (TaskPipelineProgress) -> Unit
@@ -139,6 +141,7 @@ class TaskDagRunner(
                 phaseLabel = when {
                     explicitReferenceImage != null -> "جارٍ تعديل الصورة عبر S Ai…"
                     forceImageMode -> "جارٍ إنشاء الصورة عبر S Ai…"
+                    forceWebSearch -> "جارٍ البحث في الويب عبر S Ai…"
                     hasDocInputs -> "جارٍ تحليل الملفات واستخراج النصوص…"
                     hasMediaInputs -> "جارٍ تحليل الصور وفهم السياق…"
                     else -> "S Ai يفكر…"
@@ -148,6 +151,7 @@ class TaskDagRunner(
                 phase = when {
                     explicitReferenceImage != null -> TaskExecutionPhase.EDITING_IMAGE
                     forceImageMode -> TaskExecutionPhase.CREATING_IMAGE
+                    forceWebSearch -> TaskExecutionPhase.SEARCHING_WEB
                     hasDocInputs -> TaskExecutionPhase.ANALYZING_FILES
                     hasMediaInputs -> TaskExecutionPhase.ANALYZING_IMAGES
                     else -> TaskExecutionPhase.THINKING
@@ -164,6 +168,7 @@ class TaskDagRunner(
             candidateContextImage = candidateContextImage,
             recentContextImages = recentContextImages,
             forceImageMode = forceImageMode,
+            forceWebSearch = forceWebSearch,
             context = contextState,
             history = history
         )

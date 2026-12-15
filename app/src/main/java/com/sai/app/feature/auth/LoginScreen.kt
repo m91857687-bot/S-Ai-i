@@ -1,8 +1,15 @@
 package com.sai.app.feature.auth
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,10 +50,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -54,9 +65,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.sai.app.R
+import com.sai.app.core.ui.ElectricBluePalette
 import com.sai.app.core.ui.LegalDocumentDialog
 import com.sai.app.core.ui.LegalDocumentType
 import com.sai.app.core.ui.electricBlueGlowBorder
+import com.sai.app.core.ui.interactivePressScale
 import com.sai.app.domain.auth.AuthSessionState
 
 @Composable
@@ -101,6 +114,11 @@ fun LoginScreen(
     onRetryRefresh: () -> Unit
 ) {
     var activeLegalDoc by remember { mutableStateOf<LegalDocumentType?>(null) }
+    var visible by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    val signInInteraction = remember { MutableInteractionSource() }
+
+    LaunchedEffect(Unit) { visible = true }
 
     activeLegalDoc?.let { docType ->
         LegalDocumentDialog(
@@ -116,18 +134,35 @@ fun LoginScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            ElectricBluePalette.ElectricBlue.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        radius = 900f
+                    )
+                )
                 .systemBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 20.dp)
                 .testTag("login_screen"),
             contentAlignment = Alignment.Center
         ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessLow)) +
+                    slideInVertically(
+                        initialOffsetY = { it / 14 },
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
+                    )
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 420.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(22.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 // Hero entrance illustration
                 Box(
@@ -166,12 +201,22 @@ fun LoginScreen(
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center
                     )
+                    Text(
+                        text = stringResource(R.string.login_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
                 }
 
                 // Clean world-class Google Sign-In button with authentic Google G logo
                 Button(
-                    onClick = onGoogleSignIn,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onGoogleSignIn()
+                    },
                     enabled = uiState.isConfigured && !uiState.isSigningIn,
+                    interactionSource = signInInteraction,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White,
                         contentColor = Color(0xFF1F1F1F),
@@ -179,10 +224,11 @@ fun LoginScreen(
                         disabledContentColor = Color(0xFF5F6368)
                     ),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 3.dp, pressedElevation = 1.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .interactivePressScale(signInInteraction)
                         .testTag("google_sign_in_button"),
                     shape = RoundedCornerShape(28.dp)
                 ) {
@@ -307,6 +353,7 @@ fun LoginScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -31,6 +31,7 @@ import com.sai.app.ai.orchestrator.OrchestratorException
 import com.sai.app.ai.orchestrator.OrchestratorGateway
 import com.sai.app.ai.orchestrator.OrchestratorTaskRecord
 import com.sai.app.ai.orchestrator.SpecialistRole
+import com.sai.app.ai.orchestrator.WebSourceMeta
 import com.sai.app.ai.speech.SpeechTranscriptionGateway
 import com.sai.app.ai.speech.TranscriptionResult
 import com.sai.app.data.local.ChatHistoryStore
@@ -313,6 +314,7 @@ class ChatOrchestratorRobolectricTest {
         composeRule.onNodeWithTag("chat_tools_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("tool_create_image").assertIsDisplayed()
+        composeRule.onNodeWithTag("tool_web_search").assertIsDisplayed()
         composeRule.onNodeWithTag("tool_understand_photo").assertIsDisplayed()
         composeRule.onNodeWithTag("tool_attach_file").assertIsDisplayed()
         composeRule.onNodeWithTag("tool_create_image").performClick()
@@ -331,5 +333,79 @@ class ChatOrchestratorRobolectricTest {
         assertEquals(LayoutDirection.Rtl, capturedDirection)
         composeRule.onNodeWithText("لغة التطبيق").assertIsDisplayed()
         composeRule.onNodeWithTag("settings_title").performScrollTo().assertIsDisplayed().assert(hasText("الإعدادات"))
+    }
+
+    @Test
+    fun `web search tool enables forceWebSearch and renders clickable source citation chips`() {
+        val gateway = FakeOrchestratorGateway()
+        gateway.handler = { req ->
+            OrchestrateResponse(
+                success = true,
+                requestId = req.requestId,
+                replyText = "تم البحث مباشرًة: أحدث أخبار الذكاء الاصطناعي لعام 2026.",
+                tasksExecuted = listOf(
+                    OrchestratorTaskRecord(
+                        taskId = "t_web",
+                        role = SpecialistRole.WEB_SEARCH,
+                        summary = "البحث في الويب"
+                    )
+                ),
+                webSources = listOf(
+                    WebSourceMeta(
+                        title = "AI 2026 Milestones",
+                        url = "https://news.example.com/ai-2026",
+                        snippet = "Major advances in reasoning and multimodal agents."
+                    )
+                )
+            )
+        }
+        val viewModel = ChatViewModel(
+            app,
+            gateway,
+            InMemoryChatHistoryStore(),
+            StubSpeechGateway(),
+            StubFileEngineGateway()
+        )
+
+        composeRule.setContent {
+            SAITheme {
+                val state by viewModel.uiState.collectAsStateWithLifecycle()
+                ChatScreen(
+                    uiState = state,
+                    onSend = viewModel::send,
+                    onRetry = viewModel::retryLastMessage,
+                    onDismissError = viewModel::dismissError,
+                    onSendSmart = viewModel::sendSmart,
+                    onSendWithModes = viewModel::sendSmartWithOptions
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("chat_tools_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tool_web_search").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("chat_web_search_chip").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("chat_input").performTextInput("ما جديد الذكاء الاصطناعي اليوم؟")
+        composeRule.onNodeWithTag("chat_send_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            gateway.recordedRequests.size == 1 && !viewModel.uiState.value.isGenerating
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(gateway.recordedRequests.single().forceWebSearch)
+        assertEquals(0, composeRule.onAllNodesWithTag("chat_web_search_chip").fetchSemanticsNodes().size)
+
+        composeRule.onNodeWithTag("chat_web_sources_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_web_source_chip").assertIsDisplayed()
+        composeRule.onNodeWithText("news.example.com").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("chat_web_source_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("https://news.example.com/ai-2026").assertIsDisplayed()
     }
 }

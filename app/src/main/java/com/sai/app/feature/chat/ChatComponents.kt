@@ -2,16 +2,24 @@ package com.sai.app.feature.chat
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,9 +52,12 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -70,10 +81,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -83,11 +97,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sai.app.R
 import com.sai.app.ai.orchestrator.AttachmentKind
+import com.sai.app.ai.orchestrator.WebSourceMeta
 import com.sai.app.core.ui.ElectricBluePalette
 import com.sai.app.core.ui.FullscreenImageDialog
 import com.sai.app.core.ui.MarkdownMessageText
 import com.sai.app.core.ui.ReportAiContentDialog
 import com.sai.app.core.ui.electricBlueGlowBorder
+import com.sai.app.core.ui.interactivePressScale
 import com.sai.app.feature.files.FileSaveAndShareHelper
 import com.sai.app.feature.image.MediaSaveAndShareHelper
 import kotlinx.coroutines.Dispatchers
@@ -237,20 +253,27 @@ internal fun AttachmentThumbnailCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(3.dp)
-                        .size(22.dp)
+                        .padding(2.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.68f))
                         .clickable { onRemove(attachment.id) }
                         .testTag("attachment_remove_button"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = stringResource(R.string.chat_remove_photo),
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.72f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.chat_remove_photo),
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
 
@@ -277,6 +300,7 @@ internal fun AttachmentThumbnailCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatMessageBubble(
     message: ChatMessage,
@@ -291,11 +315,14 @@ internal fun ChatMessageBubble(
     val context = LocalContext.current
     val resources = LocalResources.current
     val clipboard = LocalClipboardManager.current
+    val haptic = LocalHapticFeedback.current
+    val uriHandler = LocalUriHandler.current
     var copied by remember { mutableStateOf(false) }
     var savedStatus by remember { mutableStateOf<String?>(null) }
     var fullscreenBitmap by remember { mutableStateOf<Pair<Bitmap, String>?>(null) }
     var showReportDialog by remember { mutableStateOf(false) }
     var reportSubmitted by remember { mutableStateOf(false) }
+    var selectedWebSource by remember { mutableStateOf<WebSourceMeta?>(null) }
 
     val imagePaths = remember(message.imagePath, message.imagePaths) { message.allImagePaths() }
     val loadedBitmaps by produceState<List<Pair<String, Bitmap>>>(initialValue = emptyList(), key1 = imagePaths) {
@@ -337,6 +364,81 @@ internal fun ChatMessageBubble(
                 showReportDialog = false
                 reportSubmitted = true
                 onReportMessage(message.id, reason, details)
+            }
+        )
+    }
+
+    selectedWebSource?.let { source ->
+        AlertDialog(
+            onDismissRequest = { selectedWebSource = null },
+            title = {
+                Text(
+                    text = source.title.ifBlank { stringResource(R.string.link_dialog_title) },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    source.snippet?.takeIf { it.isNotBlank() }?.let { snippet ->
+                        Text(
+                            text = snippet,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ) {
+                        Text(
+                            text = source.url,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricBluePalette.ElectricBlue,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(source.url))
+                            savedStatus = resources.getString(R.string.link_copied_toast)
+                            selectedWebSource = null
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(stringResource(R.string.link_action_copy))
+                    }
+                    Button(
+                        onClick = {
+                            val targetUrl = source.url.trim()
+                            if (targetUrl.startsWith("https://", ignoreCase = true) ||
+                                targetUrl.startsWith("http://", ignoreCase = true)
+                            ) {
+                                runCatching { uriHandler.openUri(targetUrl) }
+                            }
+                            selectedWebSource = null
+                        },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(stringResource(R.string.link_action_open))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { selectedWebSource = null },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }
@@ -431,16 +533,19 @@ internal fun ChatMessageBubble(
                             horizontalArrangement = Arrangement.End
                         ) {
                             IconButton(
-                                onClick = { onEditUserMessage(message.text) },
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onEditUserMessage(message.text)
+                                },
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .minimumInteractiveComponentSize()
                                     .testTag("chat_edit_message_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Edit,
                                     contentDescription = stringResource(R.string.chat_edit_message_action),
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
-                                    modifier = Modifier.size(15.dp)
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -488,50 +593,62 @@ internal fun ChatMessageBubble(
                 Spacer(Modifier.weight(1f))
                 if (isLatestAssistant && !isGenerating) {
                     IconButton(
-                        onClick = onRegenerate,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onRegenerate()
+                        },
                         modifier = Modifier
-                            .size(34.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("chat_regenerate_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = stringResource(R.string.action_regenerate),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
                 if (message.text.isNotBlank()) {
                     IconButton(
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             clipboard.setText(AnnotatedString(message.text))
                             copied = true
                         },
                         modifier = Modifier
-                            .size(34.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("chat_copy_button")
                     ) {
-                        Icon(
-                            imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-                            contentDescription = stringResource(
-                                if (copied) R.string.action_copied else R.string.action_copy
-                            ),
-                            tint = if (copied) ElectricBluePalette.CyanGlow else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        AnimatedContent(
+                            targetState = copied,
+                            label = "assistant_copy_icon"
+                        ) { isCopied ->
+                            Icon(
+                                imageVector = if (isCopied) Icons.Default.Check else Icons.Default.ContentCopy,
+                                contentDescription = stringResource(
+                                    if (isCopied) R.string.action_copied else R.string.action_copy
+                                ),
+                                tint = if (isCopied) ElectricBluePalette.CyanGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
                 IconButton(
-                    onClick = { showReportDialog = true },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showReportDialog = true
+                    },
                     modifier = Modifier
-                        .size(34.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("chat_report_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Flag,
                         contentDescription = stringResource(R.string.chat_report_content),
                         tint = if (reportSubmitted) ElectricBluePalette.CyanGlow else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -550,39 +667,49 @@ internal fun ChatMessageBubble(
                         .clickable { fullscreenBitmap = primaryBmp to message.text }
                         .testTag("chat_generated_image")
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val saveInteraction = remember { MutableInteractionSource() }
                     OutlinedButton(
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             MediaSaveAndShareHelper.saveImageToGallery(context, File(primaryPath))
                                 .onSuccess { savedStatus = resources.getString(R.string.chat_image_saved_gallery) }
                                 .onFailure { savedStatus = it.message ?: resources.getString(R.string.chat_image_save_failed) }
                         },
+                        interactionSource = saveInteraction,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .interactivePressScale(saveInteraction)
                             .testTag("chat_save_image_button")
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.action_save))
                     }
+                    val shareInteraction = remember { MutableInteractionSource() }
                     OutlinedButton(
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             MediaSaveAndShareHelper.shareImage(context, File(primaryPath), message.generatedImagePrompt)
                         },
+                        interactionSource = shareInteraction,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .interactivePressScale(shareInteraction)
                             .testTag("chat_share_image_button")
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.action_share))
                     }
+                    val editInteraction = remember { MutableInteractionSource() }
                     TextButton(
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onEditImageReference(
                                 primaryPath,
                                 message.attachmentId ?: message.attachmentIds.firstOrNull(),
@@ -590,8 +717,10 @@ internal fun ChatMessageBubble(
                                 message.generatedImagePrompt?.take(36)
                             )
                         },
+                        interactionSource = editInteraction,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
+                            .interactivePressScale(editInteraction)
                             .testTag("chat_edit_generated_image_button")
                     ) {
                         Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -655,21 +784,53 @@ internal fun ChatMessageBubble(
                 }
             }
 
-            savedStatus?.let { status ->
-                Text(
-                    text = status,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ElectricBluePalette.CyanGlow
-                )
+            AnimatedVisibility(
+                visible = savedStatus != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                savedStatus?.let { status ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, ElectricBluePalette.CyanGlow.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = ElectricBluePalette.CyanGlow,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricBluePalette.CyanGlow,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
             }
 
             if (reportSubmitted) {
-                Text(
-                    text = stringResource(R.string.chat_report_submitted),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ElectricBluePalette.CyanGlow,
-                    modifier = Modifier.testTag("chat_report_submitted")
-                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.12f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_report_submitted),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricBluePalette.CyanGlow,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("chat_report_submitted")
+                    )
+                }
             }
 
             if (message.text.isNotBlank()) {
@@ -678,6 +839,105 @@ internal fun ChatMessageBubble(
                     textColor = MaterialTheme.colorScheme.onSurface,
                     onRequestCodeEdit = onRequestCodeEdit
                 )
+            }
+
+            if (message.webSources.isNotEmpty()) {
+                WebSourcesSection(
+                    sources = message.webSources,
+                    onClickSource = { source ->
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        selectedWebSource = source
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WebSourcesSection(
+    sources: List<WebSourceMeta>,
+    onClickSource: (WebSourceMeta) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp)
+            .testTag("chat_web_sources_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Language,
+                contentDescription = null,
+                tint = ElectricBluePalette.ElectricBlue,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = stringResource(R.string.chat_web_sources_label),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            sources.forEach { source ->
+                val hostLabel = remember(source.url) {
+                    runCatching {
+                        Uri.parse(source.url).host?.removePrefix("www.")
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: source.url
+                }
+                val interaction = remember { MutableInteractionSource() }
+                Surface(
+                    onClick = { onClickSource(source) },
+                    interactionSource = interaction,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, ElectricBluePalette.ElectricBlue.copy(alpha = 0.32f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .interactivePressScale(interaction)
+                        .testTag("chat_web_source_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = null,
+                            tint = ElectricBluePalette.CyanGlow,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Column(modifier = Modifier.widthIn(max = 200.dp)) {
+                            Text(
+                                text = hostLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ElectricBluePalette.ElectricBlue,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (source.title.isNotBlank()) {
+                                Text(
+                                    text = source.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -787,34 +1047,53 @@ private fun GeneratedFileArtifactCard(
                 }
             }
 
+            val haptic = LocalHapticFeedback.current
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val openInteraction = remember { MutableInteractionSource() }
                 FilledTonalButton(
-                    onClick = onOpen,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpen()
+                    },
+                    interactionSource = openInteraction,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .interactivePressScale(openInteraction)
                         .testTag("chat_open_file_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.action_open))
                 }
+                val downloadInteraction = remember { MutableInteractionSource() }
                 OutlinedButton(
-                    onClick = onDownload,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDownload()
+                    },
+                    interactionSource = downloadInteraction,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .interactivePressScale(downloadInteraction)
                         .testTag("chat_download_file_button")
                 ) {
                     Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.chat_file_download))
                 }
+                val shareInteraction = remember { MutableInteractionSource() }
                 OutlinedButton(
-                    onClick = onShare,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onShare()
+                    },
+                    interactionSource = shareInteraction,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .interactivePressScale(shareInteraction)
                         .testTag("chat_share_file_button")
                 ) {
                     Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -831,15 +1110,34 @@ internal fun GeneratingIndicatorBubble(
     statusLabel: String?,
     onCancel: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     val pulseTransition = rememberInfiniteTransition(label = "thinking_orb")
-    val alpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
+    val dot1 by pulseTransition.animateFloat(
+        initialValue = 0.35f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(850, easing = FastOutSlowInEasing),
+            animation = tween(600, delayMillis = 0, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "thinking_alpha"
+        label = "thinking_dot_1"
+    )
+    val dot2 by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(600, delayMillis = 160, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "thinking_dot_2"
+    )
+    val dot3 by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(600, delayMillis = 320, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "thinking_dot_3"
     )
 
     Row(
@@ -858,16 +1156,23 @@ internal fun GeneratingIndicatorBubble(
                     glowIntensity = 0.7f,
                     animated = true
                 )
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(ElectricBluePalette.CyanGlow.copy(alpha = alpha))
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(dot1, dot2, dot3).forEach { alpha ->
+                    Box(
+                        modifier = Modifier
+                            .size((6 + alpha * 3).dp)
+                            .clip(CircleShape)
+                            .background(ElectricBluePalette.CyanGlow.copy(alpha = alpha))
+                    )
+                }
+            }
             Text(
                 text = statusLabel ?: stringResource(R.string.status_thinking),
                 style = MaterialTheme.typography.bodyMedium,
@@ -875,16 +1180,19 @@ internal fun GeneratingIndicatorBubble(
                 modifier = Modifier.weight(1f, fill = false)
             )
             IconButton(
-                onClick = onCancel,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCancel()
+                },
                 modifier = Modifier
-                    .size(28.dp)
+                    .minimumInteractiveComponentSize()
                     .testTag("chat_cancel_button")
             ) {
                 Icon(
                     imageVector = Icons.Default.Stop,
                     contentDescription = stringResource(R.string.action_cancel),
                     tint = ElectricBluePalette.ElectricBlue,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

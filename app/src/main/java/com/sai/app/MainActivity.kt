@@ -10,8 +10,20 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +36,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -43,7 +56,12 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -56,7 +74,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
@@ -72,6 +92,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -86,8 +107,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -105,6 +128,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.sai.app.core.config.SupabaseConfig
 import com.sai.app.core.ui.ElectricBluePalette
+import com.sai.app.core.ui.interactivePressScale
 import com.sai.app.data.auth.SupabaseProvider
 import com.sai.app.data.local.SavedConversation
 import com.sai.app.domain.auth.AuthSessionState
@@ -346,21 +370,31 @@ fun SAIRoot(
     languageMode: String = "system",
     onDeleteAccount: ((onResult: (Result<Unit>) -> Unit) -> Unit)? = null
 ) {
-    when (val session = authState.sessionState) {
-        is AuthSessionState.Initializing -> AuthLoadingScreen()
-        is AuthSessionState.Authenticated -> SAIAuthenticatedApp(
-            authenticatedUser = session,
-            onSignOut = onSignOut,
-            languageMode = languageMode,
-            onDeleteAccount = onDeleteAccount,
-            providedChatViewModel = chatViewModel
-        )
-        is AuthSessionState.Unauthenticated,
-        is AuthSessionState.RefreshError -> LoginScreen(
-            uiState = authState,
-            onGoogleSignIn = onGoogleSignIn,
-            onRetryRefresh = onRetryRefresh
-        )
+    AnimatedContent(
+        targetState = authState.sessionState,
+        contentKey = { it::class },
+        transitionSpec = {
+            (fadeIn(tween(240)) + scaleIn(initialScale = 0.985f, animationSpec = tween(260)))
+                .togetherWith(fadeOut(tween(180)))
+        },
+        label = "sai_root_session"
+    ) { session ->
+        when (session) {
+            is AuthSessionState.Initializing -> AuthLoadingScreen()
+            is AuthSessionState.Authenticated -> SAIAuthenticatedApp(
+                authenticatedUser = session,
+                onSignOut = onSignOut,
+                languageMode = languageMode,
+                onDeleteAccount = onDeleteAccount,
+                providedChatViewModel = chatViewModel
+            )
+            is AuthSessionState.Unauthenticated,
+            is AuthSessionState.RefreshError -> LoginScreen(
+                uiState = authState,
+                onGoogleSignIn = onGoogleSignIn,
+                onRetryRefresh = onRetryRefresh
+            )
+        }
     }
 }
 
@@ -375,7 +409,9 @@ private fun SAIAuthenticatedApp(
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     var showSettings by remember { mutableStateOf(false) }
+    var showCapabilitiesSheet by remember { mutableStateOf(false) }
     val chatViewModel: ChatViewModel = providedChatViewModel ?: viewModel()
     val chatState by chatViewModel.uiState.collectAsStateWithLifecycle()
     val effectiveVoiceLanguageHint = remember(languageMode) {
@@ -389,6 +425,96 @@ private fun SAIAuthenticatedApp(
         BackHandler { scope.launch { drawerState.close() } }
     } else if (showSettings) {
         BackHandler { showSettings = false }
+    }
+
+    if (showCapabilitiesSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showCapabilitiesSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.testTag("chat_capabilities_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Text(
+                        text = stringResource(R.string.chat_capabilities_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = stringResource(R.string.chat_capabilities_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.chat_tool_create_image), fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text(stringResource(R.string.chat_tool_create_image_desc)) },
+                    leadingContent = { Icon(Icons.Default.Palette, contentDescription = null, tint = ElectricBluePalette.ElectricBlue) }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.chat_tool_understand_photo), fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text(stringResource(R.string.chat_tool_understand_photo_desc)) },
+                    leadingContent = { Icon(Icons.Default.Image, contentDescription = null, tint = ElectricBluePalette.ElectricBlue) }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.chat_tool_attach_file), fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text(stringResource(R.string.chat_tool_attach_file_desc)) },
+                    leadingContent = { Icon(Icons.Default.Folder, contentDescription = null, tint = ElectricBluePalette.ElectricBlue) }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.chat_tool_web_search), fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text(stringResource(R.string.chat_capability_web_search_desc)) },
+                    leadingContent = { Icon(Icons.Default.Language, contentDescription = null, tint = ElectricBluePalette.ElectricBlue) }
+                )
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.chat_voice_record), fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text(stringResource(R.string.chat_capability_voice_desc)) },
+                    leadingContent = { Icon(Icons.Default.Mic, contentDescription = null, tint = ElectricBluePalette.ElectricBlue) }
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showCapabilitiesSheet = false
+                            chatViewModel.startNewChat()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Default.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_new_chat))
+                    }
+                    Button(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showCapabilitiesSheet = false
+                            showSettings = true
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_settings))
+                    }
+                }
+            }
+        }
     }
 
     ModalNavigationDrawer(
@@ -427,140 +553,171 @@ private fun SAIAuthenticatedApp(
             )
         }
     ) {
-        if (showSettings) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("authenticated_app"),
-                color = MaterialTheme.colorScheme.background
-            ) {
-                Box(
+        AnimatedContent(
+            targetState = showSettings,
+            transitionSpec = {
+                if (targetState) {
+                    (slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it / 3 } + fadeIn(tween(220)))
+                        .togetherWith(slideOutHorizontally(tween(200)) { -it / 5 } + fadeOut(tween(180)))
+                } else {
+                    (slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 3 } + fadeIn(tween(220)))
+                        .togetherWith(slideOutHorizontally(tween(200)) { it / 5 } + fadeOut(tween(180)))
+                }
+            },
+            label = "auth_screen_switch"
+        ) { inSettings ->
+            if (inSettings) {
+                Surface(
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
+                        .testTag("authenticated_app"),
+                    color = MaterialTheme.colorScheme.background
                 ) {
-                    SettingsScreen(
-                        onBack = { showSettings = false },
-                        userDisplayName = authenticatedUser.displayName,
-                        userEmail = authenticatedUser.email,
-                        onClearChat = { chatViewModel.clearAllHistory() },
-                        onDeleteAccount = onDeleteAccount?.let { deleteFn ->
-                            { onResult ->
-                                deleteFn { result ->
-                                    if (result.isSuccess) {
-                                        chatViewModel.clearAllHistory()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                    ) {
+                        SettingsScreen(
+                            onBack = { showSettings = false },
+                            userDisplayName = authenticatedUser.displayName,
+                            userEmail = authenticatedUser.email,
+                            onClearChat = { chatViewModel.clearAllHistory() },
+                            onDeleteAccount = onDeleteAccount?.let { deleteFn ->
+                                { onResult ->
+                                    deleteFn { result ->
+                                        if (result.isSuccess) {
+                                            chatViewModel.clearAllHistory()
+                                        }
+                                        onResult(result)
                                     }
-                                    onResult(result)
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
-            }
-        } else {
-            Scaffold(
-                modifier = Modifier.testTag("authenticated_app"),
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets.systemBars.only(
-                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
-                ),
-                topBar = {
-                    CenterAlignedTopAppBar(
-                        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background
-                        ),
-                        title = {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    ElectricBluePalette.ElectricBlue.copy(alpha = 0.5f)
-                                ),
-                                modifier = Modifier.testTag("chat_model_badge")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+            } else {
+                Scaffold(
+                    modifier = Modifier.testTag("authenticated_app"),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets.systemBars.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                    ),
+                    topBar = {
+                        CenterAlignedTopAppBar(
+                            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background
+                            ),
+                            title = {
+                                val badgeInteraction = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier.testTag("chat_model_badge")
                                 ) {
-                                    Box(
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showCapabilitiesSheet = true
+                                        },
+                                        interactionSource = badgeInteraction,
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            ElectricBluePalette.ElectricBlue.copy(alpha = 0.5f)
+                                        ),
                                         modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(ElectricBluePalette.CyanGlow)
+                                            .minimumInteractiveComponentSize()
+                                            .interactivePressScale(badgeInteraction)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(ElectricBluePalette.CyanGlow)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.chat_model_badge),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        scope.launch {
+                                            if (drawerState.isOpen) drawerState.close() else drawerState.open()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("account_menu_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Menu,
+                                        contentDescription = stringResource(R.string.action_account)
                                     )
-                                    Text(
-                                        text = stringResource(R.string.chat_model_badge),
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        chatViewModel.startNewChat()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("new_chat_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AddComment,
+                                        contentDescription = stringResource(R.string.action_new_chat)
                                     )
                                 }
                             }
-                        },
-                        navigationIcon = {
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        if (drawerState.isOpen) drawerState.close() else drawerState.open()
-                                    }
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("account_menu_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Menu,
-                                    contentDescription = stringResource(R.string.action_account)
-                                )
-                            }
-                        },
-                        actions = {
-                            IconButton(
-                                onClick = { chatViewModel.startNewChat() },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("new_chat_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.AddComment,
-                                    contentDescription = stringResource(R.string.action_new_chat)
-                                )
-                            }
-                        }
-                    )
-                }
-            ) { padding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                ) {
-                    ChatScreen(
-                        uiState = chatState,
-                        onSend = chatViewModel::send,
-                        onRetry = chatViewModel::retryLastMessage,
-                        onDismissError = chatViewModel::dismissError,
-                        onSendWithImage = chatViewModel::sendWithImage,
-                        onAddAttachments = chatViewModel::addAttachments,
-                        onAddDocuments = chatViewModel::addDocumentAttachments,
-                        onRetryAttachment = chatViewModel::retryAttachment,
-                        onRemoveAttachment = chatViewModel::removeAttachment,
-                        onSendSmart = chatViewModel::sendSmart,
-                        onCancelGeneration = chatViewModel::cancelGeneration,
-                        onRegenerateResponse = chatViewModel::regenerateResponse,
-                        onReportMessage = chatViewModel::reportAiMessage,
-                        onSelectImageForEdit = chatViewModel::selectImageForEdit,
-                        onClearReferenceImage = chatViewModel::clearActiveReferenceImage,
-                        onStartVoiceRecording = chatViewModel::startVoiceRecording,
-                        onStopAndTranscribeVoice = { chatViewModel.stopAndTranscribeVoice(effectiveVoiceLanguageHint) },
-                        onCancelVoiceRecording = chatViewModel::cancelVoiceRecording,
-                        onVoicePermissionDenied = chatViewModel::onVoicePermissionDenied,
-                        onConsumeTranscript = chatViewModel::consumeTranscriptEvent,
-                        onRequestCodeEdit = chatViewModel::requestCodeModification,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                        )
+                    }
+                ) { padding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(padding)
+                    ) {
+                        ChatScreen(
+                            uiState = chatState,
+                            onSend = chatViewModel::send,
+                            onRetry = chatViewModel::retryLastMessage,
+                            onDismissError = chatViewModel::dismissError,
+                            onSendWithImage = chatViewModel::sendWithImage,
+                            onAddAttachments = chatViewModel::addAttachments,
+                            onAddDocuments = chatViewModel::addDocumentAttachments,
+                            onRetryAttachment = chatViewModel::retryAttachment,
+                            onRemoveAttachment = chatViewModel::removeAttachment,
+                            onSendSmart = chatViewModel::sendSmart,
+                            onSendWithModes = chatViewModel::sendSmartWithOptions,
+                            onCancelGeneration = chatViewModel::cancelGeneration,
+                            onRegenerateResponse = chatViewModel::regenerateResponse,
+                            onReportMessage = chatViewModel::reportAiMessage,
+                            onSelectImageForEdit = chatViewModel::selectImageForEdit,
+                            onClearReferenceImage = chatViewModel::clearActiveReferenceImage,
+                            onStartVoiceRecording = chatViewModel::startVoiceRecording,
+                            onStopAndTranscribeVoice = { chatViewModel.stopAndTranscribeVoice(effectiveVoiceLanguageHint) },
+                            onCancelVoiceRecording = chatViewModel::cancelVoiceRecording,
+                            onVoicePermissionDenied = chatViewModel::onVoicePermissionDenied,
+                            onConsumeTranscript = chatViewModel::consumeTranscriptEvent,
+                            onRequestCodeEdit = chatViewModel::requestCodeModification,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }
@@ -869,22 +1026,35 @@ private fun DrawerMenuRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) {
             ElectricBluePalette.ElectricBlue.copy(alpha = 0.16f)
         } else {
             Color.Transparent
         },
+        animationSpec = tween(180),
+        label = "drawer_row_bg"
+    )
+    Surface(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(12.dp),
+        color = bgColor,
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .minimumInteractiveComponentSize()
+            .heightIn(min = 48.dp)
+            .interactivePressScale(interactionSource, pressedScale = 0.985f)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -911,22 +1081,34 @@ private fun DrawerSavedChatRow(
     onOpen: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Surface(
-        onClick = onOpen,
-        shape = RoundedCornerShape(12.dp),
-        color = if (isSelected) {
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val bgColor by animateColorAsState(
+        targetValue = if (isSelected) {
             ElectricBluePalette.ElectricBlue.copy(alpha = 0.14f)
         } else {
             Color.Transparent
         },
+        animationSpec = tween(180),
+        label = "saved_chat_row_bg"
+    )
+    Surface(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onOpen()
+        },
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(12.dp),
+        color = bgColor,
         modifier = Modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
+            .interactivePressScale(interactionSource, pressedScale = 0.985f)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -944,14 +1126,17 @@ private fun DrawerSavedChatRow(
                 modifier = Modifier.weight(1f)
             )
             IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(32.dp)
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDelete()
+                },
+                modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Icon(
                     imageVector = Icons.Default.DeleteOutline,
                     contentDescription = stringResource(R.string.drawer_delete_chat),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

@@ -589,6 +589,18 @@ class ChatViewModel(
     }
 
     fun sendSmart(text: String, forceCreateImageMode: Boolean = false) {
+        sendSmartWithOptions(
+            text = text,
+            forceCreateImageMode = forceCreateImageMode,
+            forceWebSearch = false
+        )
+    }
+
+    fun sendSmartWithOptions(
+        text: String,
+        forceCreateImageMode: Boolean = false,
+        forceWebSearch: Boolean = false
+    ) {
         if (_uiState.value.isGenerating) return
         if (_uiState.value.hasPendingOrFailedAttachments) {
             _uiState.update {
@@ -688,7 +700,11 @@ class ChatViewModel(
                     activeReferenceImage = null,
                     isGenerating = true,
                     generationStatusLabel = null,
-                    generationStatusResId = R.string.status_thinking,
+                    generationStatusResId = if (forceWebSearch && !forceCreateImageMode && explicitRef == null) {
+                        R.string.status_searching_web
+                    } else {
+                        R.string.status_thinking
+                    },
                     errorMessage = null,
                     errorMessageResId = null,
                     canRetry = false
@@ -706,6 +722,7 @@ class ChatViewModel(
                 localInputs = allLocalInputs,
                 explicitRef = explicitRef,
                 forceImageMode = forceCreateImageMode,
+                forceWebSearch = forceWebSearch,
                 persistUserFirst = true
             )
         }
@@ -843,6 +860,7 @@ class ChatViewModel(
                 localInputs = rebuiltInputs,
                 explicitRef = explicitRef,
                 forceImageMode = false,
+                forceWebSearch = false,
                 persistUserFirst = persistFirst
             )
         }
@@ -857,6 +875,7 @@ class ChatViewModel(
         localInputs: List<LocalAttachmentInput>,
         explicitRef: ReferenceImageTarget?,
         forceImageMode: Boolean,
+        forceWebSearch: Boolean = false,
         persistUserFirst: Boolean
     ) {
         val saveUserJob = if (persistUserFirst) {
@@ -903,6 +922,7 @@ class ChatViewModel(
                 candidateContextImage = candidateContextPayload,
                 recentContextImages = recentContextImages,
                 forceImageMode = forceImageMode,
+                forceWebSearch = forceWebSearch,
                 contextState = contextPayload,
                 history = historyPayload,
                 onProgress = { progress ->
@@ -953,7 +973,8 @@ class ChatViewModel(
                 attachmentIds = generatedAttachmentIds,
                 generatedFiles = generatedFileModels,
                 parentImageAttachmentId = result.images.firstOrNull()?.parentAttachmentId,
-                taskSummaries = result.response.tasksExecuted.mapNotNull { it.summary }
+                taskSummaries = result.response.tasksExecuted.mapNotNull { it.summary },
+                webSources = result.response.webSources
             )
 
             val finalMessages = latest + assistantMessage
@@ -1052,6 +1073,7 @@ class ChatViewModel(
         TaskExecutionPhase.CREATING_IMAGE -> R.string.status_creating_image
         TaskExecutionPhase.ANALYZING_FILES -> R.string.status_analyzing_files
         TaskExecutionPhase.ANALYZING_IMAGES -> R.string.status_analyzing_images
+        TaskExecutionPhase.SEARCHING_WEB -> R.string.status_searching_web
         TaskExecutionPhase.THINKING -> R.string.status_thinking
         TaskExecutionPhase.PREPARING_RESULTS -> R.string.status_preparing_results
         TaskExecutionPhase.COMPLETED -> R.string.status_completed

@@ -241,4 +241,19 @@
     <string name="chat_table_reset_position">Reset</string>
     <string name="chat_table_copy_csv">Copy CSV</string>
     <string name="chat_table_copied_csv">CSV copied</string>
+    <string name="chat_table_cell_copied">Cell copied</string>
+    <string name="chat_scroll_to_bottom">Scroll to latest</string>
+    <string name="chat_disclaimer_info_title">AI Accuracy Notice</string>
+    <string name="chat_disclaimer_info_body">S AI is designed to assist across chat, coding, images, files, and voice, but responses can occasionally be incomplete or inaccurate.\n\n• Double-check critical facts, numbers, medical/legal topics, and generated code.\n• You can regenerate a response, edit your prompt, or report inaccurate content at any time.</string>
+    <string name="chat_capabilities_title">S AI Assistant</string>
+    <string name="chat_capabilities_subtitle">Choose a mode or tap an action to start immediately</string>
+    <string name="chat_capability_voice_desc">Speak naturally and review transcribed text before sending</string>
+    <string name="action_saving">Saving…</string>
+    <string name="chat_tool_web_search">Web search</string>
+    <string name="chat_tool_web_search_desc">Search the live web with cited sources</string>
+    <string name="chat_web_search_active">Web search</string>
+    <string name="chat_input_placeholder_web_search">Ask S AI to search the web…</string>
+    <string name="status_searching_web">Searching the web with S AI…</string>
+    <string name="chat_web_sources_label">Web sources</string>
+    <string name="chat_capability_web_search_desc">Look up live facts, news, and links with clickable citations</string>
 </resources>

@@ -212,4 +212,19 @@
     <string name="chat_table_reset_position">Redefinir</string>
     <string name="chat_table_copy_csv">Copiar CSV</string>
     <string name="chat_table_copied_csv">CSV copiado</string>
+    <string name="chat_table_cell_copied">Célula copiada</string>
+    <string name="chat_scroll_to_bottom">Ir para o final</string>
+    <string name="chat_disclaimer_info_title">Aviso de precisão da IA</string>
+    <string name="chat_disclaimer_info_body">O S AI ajuda com chat, código, imagens, arquivos e voz, mas pode cometer erros ocasionalmente.\n\n• Verifique informações importantes, números e códigos gerados.\n• Você pode regerar a resposta, editar sua mensagem ou denunciar conteúdo impreciso.</string>
+    <string name="chat_capabilities_title">Assistente S AI</string>
+    <string name="chat_capabilities_subtitle">Escolha uma ferramenta para começar agora</string>
+    <string name="chat_capability_voice_desc">Fale naturalmente e revise o texto antes de enviar</string>
+    <string name="action_saving">Salvando…</string>
+    <string name="chat_tool_web_search">Pesquisa na web</string>
+    <string name="chat_tool_web_search_desc">Pesquise na internet em tempo real com fontes citadas</string>
+    <string name="chat_web_search_active">Pesquisa web</string>
+    <string name="chat_input_placeholder_web_search">Peça ao S AI para pesquisar na web…</string>
+    <string name="status_searching_web">Pesquisando na web com S AI…</string>
+    <string name="chat_web_sources_label">Fontes da web</string>
+    <string name="chat_capability_web_search_desc">Consulte fatos atuais, notícias e links com citações clicáveis</string>
 </resources>

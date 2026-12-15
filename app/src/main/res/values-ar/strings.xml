@@ -241,4 +241,19 @@
     <string name="chat_table_reset_position">إعادة ضبط</string>
     <string name="chat_table_copy_csv">نسخ CSV</string>
     <string name="chat_table_copied_csv">تم نسخ CSV</string>
+    <string name="chat_table_cell_copied">تم نسخ الخلية</string>
+    <string name="chat_scroll_to_bottom">الانتقال إلى الأحدث</string>
+    <string name="chat_disclaimer_info_title">تنبيه دقة الذكاء الاصطناعي</string>
+    <string name="chat_disclaimer_info_body">يساعدك S AI في المحادثة والبرمجة والصور والملفات والصوت، لكنه قد يخطئ أحيانًا أو يقدّم معلومات غير مكتملة.\n\n• تحقّق دائمًا من الأرقام والمعلومات الحساسة والأكواد قبل الاعتماد عليها.\n• يمكنك إعادة توليد الرد، تعديل رسالتك، أو الإبلاغ عن أي رد غير دقيق في أي وقت.</string>
+    <string name="chat_capabilities_title">مساعد S AI</string>
+    <string name="chat_capabilities_subtitle">اختر وضعًا أو أداة للبدء فورًا</string>
+    <string name="chat_capability_voice_desc">تحدّث بصوتك وراجع النص المحوّل قبل الإرسال</string>
+    <string name="action_saving">جارٍ الحفظ…</string>
+    <string name="chat_tool_web_search">بحث في الويب</string>
+    <string name="chat_tool_web_search_desc">ابحث في الإنترنت مباشرًة مع مصادر موثقة</string>
+    <string name="chat_web_search_active">البحث في الويب</string>
+    <string name="chat_input_placeholder_web_search">اسأل S AI ليبحث لك في الويب مباشرًة…</string>
+    <string name="status_searching_web">جارٍ البحث في الويب عبر S AI…</string>
+    <string name="chat_web_sources_label">مصادر الويب</string>
+    <string name="chat_capability_web_search_desc">ابحث عن أحدث المعلومات والأخبار والروابط مع مصادر قابلة للنقر</string>
 </resources>
