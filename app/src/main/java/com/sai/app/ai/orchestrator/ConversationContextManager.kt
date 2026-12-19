@@ -81,8 +81,8 @@ class ConversationContextManager {
         val recentThreshold = (recent.size - 4).coerceAtLeast(0)
         return recent.mapIndexedNotNull { idx, msg ->
             val isRecent = idx >= recentThreshold
-            val textCap = if (isRecent) 2200 else 450
-            val visionCap = if (isRecent) 600 else 180
+            val textCap = if (isRecent) 1400 else 320
+            val visionCap = if (isRecent) 400 else 140
             val cleanRaw = msg.text.trim()
             val clean = if (cleanRaw.length > textCap) cleanRaw.take(textCap).trimEnd() + "…" else cleanRaw
             val docHint = if (msg.documentAttachments.isNotEmpty()) {
@@ -144,6 +144,13 @@ class ConversationContextManager {
             return payload to null
         }
 
+        val lower = userPrompt.trim().lowercase()
+        val wantsContextImage = imageEditCuePatterns.any { lower.contains(it) } ||
+            contextImageCuePatterns.any { lower.contains(it) }
+        if (!wantsContextImage) {
+            return null to null
+        }
+
         val latestImageMessage = messages.asReversed().firstOrNull { it.allImagePaths().isNotEmpty() }
             ?: return null to null
         val path = latestImageMessage.allImagePaths().lastOrNull() ?: return null to null
@@ -162,15 +169,7 @@ class ConversationContextManager {
             editLineage = contextState.imageEditLineage,
             sourceRole = if (latestImageMessage.fromUser) "user" else "assistant"
         )
-
-        val lower = userPrompt.trim().lowercase()
-        val likelyEdit = imageEditCuePatterns.any { lower.contains(it) }
-        return if (likelyEdit) {
-            null to payload
-        } else {
-            // Still pass candidateContextImage when prior photo exists so the orchestrator can inspect or edit if needed
-            null to payload
-        }
+        return null to payload
     }
 
     fun resolveRecentContextImages(
@@ -297,7 +296,7 @@ class ConversationContextManager {
     }
 
     companion object {
-        private const val MAX_HISTORY_MESSAGES = 24
+        private const val MAX_HISTORY_MESSAGES = 14
     }
 }
 

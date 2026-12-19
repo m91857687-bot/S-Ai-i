@@ -33,6 +33,7 @@ const BAQARAH_10_ALQURAN = [
 ];
 
 let lastCapturedMessages = [];
+let lastCapturedMaxTokens = 0;
 
 const env = {
   SUPABASE_URL: "https://supabase.test",
@@ -42,9 +43,13 @@ const env = {
       calledModels.push(model);
       const msgs = payload?.messages || payload?.input || [];
       lastCapturedMessages = msgs;
+      lastCapturedMaxTokens = Number(payload?.max_tokens || payload?.max_output_tokens || 0);
       const sys = String(msgs?.[0]?.content || "");
       const usr = String(msgs?.[msgs.length - 1]?.content || "");
       const hasForce429 = msgs.some((m) => String(m.content).includes("FORCE_429"));
+      if (usr.includes("TOOL OBSERVATIONS FROM PREVIOUS ROUNDS") && usr.includes("AGENT_ROUND2_PARTIAL_TEST")) {
+        throw new Error("Simulated Round-2 model timeout");
+      }
 
       if (hasForce429 && model !== "@cf/zai-org/glm-4.7-flash" && model !== "@cf/meta/llama-3.1-8b-instruct-fast") {
         throw new Error("429 Rate limit reached");
@@ -239,6 +244,36 @@ const env = {
               })
             };
           }
+          if (usr.includes("TRUNCATED_PLAN_JSON_TEST")) {
+            return { response: '{"reply":"الإجابة الجزئية الأولى\\nالنقطة الثان' };
+          }
+          if (usr.includes("AGENT_ROUND2_PARTIAL_TEST")) {
+            return {
+              response: JSON.stringify({
+                done: false,
+                reply: "",
+                actions: [{ type: "web_search", query: "أخبار 2026" }]
+              })
+            };
+          }
+          if (usr.includes("DUAL_OMIT_IMG")) {
+            return {
+              response: JSON.stringify({
+                done: true,
+                reply: "فهمت محتوى الصورة (ملصق إعلاني أزرق) وجارٍ إنشاء صورة مشابهة 🎨:",
+                actions: []
+              })
+            };
+          }
+          if (usr.includes("MULTI_WEB_IMG")) {
+            return {
+              response: JSON.stringify({
+                done: true,
+                reply: "تحليل الصورة: لقطة هاتف ذكي جديد. 🌐 تم دمج أحدث أخبار 2026 مع التحليل.",
+                actions: []
+              })
+            };
+          }
           if (usr.includes("أنشئ ملف")) {
             return {
               response: JSON.stringify({
@@ -269,10 +304,45 @@ const env = {
               response: 'تم تحديث تفضيلاتك بنجاح ✅\n<sai_pers>{"save_memory":["يفضل الإيجاز"],"custom_instructions":"أجب باختصار شديد","about_me":"مهندس برمجيات مهتم بأندرويد"}</sai_pers>'
             };
           }
+          if (usr.includes("PARTIAL_FINISH_LENGTH_TEST")) {
+            return {
+              choices: [{
+                finish_reason: "length",
+                message: { content: "<think>initial check</think>الإجابة المفيدة تبدأ من هنا<think>cut off mid thought" }
+              }]
+            };
+          }
+          if (usr.includes("PARTIAL_INCOMPLETE_OUTPUT_TEST")) {
+            return {
+              status: "incomplete",
+              output: [{ type: "message", content: [{ value: "الجزء الأول الكامل\nالجزء الثاني الناقص" }] }]
+            };
+          }
+          if (usr.includes("PARTIAL_SSE_STREAM_TEST")) {
+            const enc = new TextEncoder();
+            let step = 0;
+            return new ReadableStream({
+              pull(controller) {
+                step++;
+                if (step === 1) controller.enqueue(enc.encode('data: {"response":"الجزء الأول من الرد "}\n'));
+                else if (step === 2) controller.enqueue(enc.encode('data: {"choices":[{"delta":{"content":"والجزء الثاني"}}]}\n'));
+                else controller.error(new Error("Simulated stream disconnect"));
+              }
+            });
+          }
+          if (usr.includes("UNCLOSED_CODE_FENCE_TEST")) {
+            return { response: "```python\ndef sample():\n    return 1" };
+          }
           return { response: "<think>checking key points quietly</think>\nالمشي اليومي 30 دقيقة يحسّن صحة القلب والمزاج والطاقة ✨💡" };
         }
         if (model === "@cf/openai/gpt-oss-120b") {
+          if (usr.includes("TOOL OBSERVATIONS FROM PREVIOUS ROUNDS") && usr.includes("AGENT_ROUND2_PARTIAL_TEST")) {
+            throw new Error("Simulated Round-2 model timeout");
+          }
           return { response: "<thought>deep comparison plan</thought>\n• **الكائنية (OOP):** ممتازة للأنظمة الكبيرة.\n• **الوظيفية (FP):** أوضح في تدفق البيانات.\n• ابدأ بـ OOP ثم ادمج أساليب FP 🎯" };
+        }
+        if (model === "@cf/meta/llama-3.3-70b-instruct-fp8-fast" && usr.includes("AGENT_ROUND2_PARTIAL_TEST")) {
+          throw new Error("Simulated Round-2 model timeout");
         }
         return { response: "أهلاً بك! أنا S Ai ✨" };
       }
@@ -282,6 +352,9 @@ const env = {
         lastVisionTextPrompt = txtPart ? String(txtPart.text || "") : "";
         if (model === "@cf/meta/llama-4-scout-17b-16e-instruct" && lastVisionTextPrompt.includes("FORCE_VISION_FALLBACK")) {
           throw new Error("Simulated scout outage");
+        }
+        if (lastVisionTextPrompt.includes("DUAL VISION + OCR MODE")) {
+          return { choices: [{ message: { content: "1) الوصف البصري: قطة برتقالية بجانب لافتة متجر.\n2) النص المستخرج حرفياً (OCR):\nمتجر الأمل 2026\nالخصم 30%" } }] };
         }
         if (lastVisionTextPrompt.includes("STRICT VERBATIM OCR MODE")) {
           return { choices: [{ message: { content: "الفاتورة رقم: 2026\nالإجمالي: 150 ريال" } }] };
@@ -398,6 +471,14 @@ globalThis.fetch = async (input, init) => {
       }), { status: 200, headers: { "content-type": "application/json" } });
     }
     return new Response("upstream error", { status: 503 });
+  }
+  if (u.startsWith("https://api.tavily.com/search")) {
+    return new Response("tavily down", { status: 503 });
+  }
+  if (u.startsWith("https://api.search.brave.com/res/v1/web/search")) {
+    return new Response(JSON.stringify({
+      web: { results: [{ title: "Brave Fast Result 2026", url: "https://brave.example.com/ai-fast", description: "Parallel search race winner" }] }
+    }), { status: 200, headers: { "content-type": "application/json" } });
   }
   if (u.startsWith("https://html.duckduckgo.com/html/")) {
     return new Response(
@@ -751,7 +832,7 @@ try {
   assert.ok(j.replyText.includes("2026"));
   assert.deepEqual(calledModels, ["@cf/meta/llama-4-scout-17b-16e-instruct", "@cf/meta/llama-3.2-11b-vision-instruct"]);
 
-  // 18. Verified Quran Word (.docx) generation: Surah Al-Baqarah first 10 ayahs (0 LLM hallucination, full RTL DOCX)
+  // 18. Arabic RTL Word (.docx) generation & round-trip inspection (non-religious content)
   const extractZipXml = (b64, targetName) => {
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
@@ -779,36 +860,25 @@ try {
   };
 
   for (const w of [worker, workerTs]) {
-    quranMockMode = "ok";
-    calledModels.length = 0;
     r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
       method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
       body: JSON.stringify({
         requestId: REQ_ID, conversationId: CONV_ID,
-        userMessage: "انشئ لي ملف وورد يحتوي على أول عشرة آيات من سورة البقرة",
+        userMessage: "أنشئ ملف docx ملخص",
         context: { conversationId: CONV_ID }
       })
     }), env);
     assert.equal(r.status, 200);
     j = await r.json();
-    assert.deepEqual(calledModels, [], "Quran Word export must NOT call LLM weights");
     assert.equal(j.generatedFiles.length, 1);
     assert.equal(j.generatedFiles[0].extension, "docx");
-    assert.ok(j.replyText.includes("سورة البقرة"));
-    assert.ok(j.replyText.includes("(1) الٓمٓ"));
-    assert.ok(j.replyText.includes("(10) فِى قُلُوبِهِم مَّرَضٌ"));
-    assert.equal(j.replyText.includes("التكاثر"), false);
 
     const docXml = extractZipXml(j.generatedFiles[0].base64Data, "word/document.xml");
     assert.ok(docXml.includes("<w:bidi/>"), "DOCX must include RTL bidi tags");
     assert.ok(docXml.includes("<w:rtl/>"), "DOCX must include RTL run properties");
     assert.ok(docXml.includes("<w:sectPr><w:bidi/>"), "DOCX section must set RTL orientation");
-    assert.ok(docXml.includes("بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ"));
-    assert.ok(docXml.includes("(1) الٓمٓ"));
-    assert.ok(docXml.includes("(10) فِى قُلُوبِهِم مَّرَضٌ"));
-    assert.equal(docXml.includes("التكاثر"), false);
+    assert.ok(docXml.includes("بند تجريبي"));
 
-    // Inspect round-trip confirms all 10 verses inside generated DOCX
     r = await w.fetch(new Request("https://worker.test/v1/files/inspect", {
       method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
       body: JSON.stringify({
@@ -819,34 +889,40 @@ try {
     }), env);
     assert.equal(r.status, 200);
     const inspected = await r.json();
-    assert.ok((inspected.extractedTextPreview || "").includes("(1) الٓمٓ"));
-    assert.ok((inspected.extractedTextPreview || "").includes("(10)"));
+    assert.ok((inspected.extractedTextPreview || "").includes("بند تجريبي"));
   }
 
-  // 19. Quran fallback to quran.com + honest refusal when both Quran APIs are unavailable
-  quranMockMode = "fallback_quran_com";
-  calledModels.length = 0;
-  r = await worker.fetch(new Request("https://worker.test/v1/orchestrate", {
-    method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
-    body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "اكتب آية الكرسي", context: { conversationId: CONV_ID } })
-  }), env);
-  assert.equal(r.status, 200);
-  j = await r.json();
-  assert.deepEqual(calledModels, []);
-  assert.ok(j.replyText.includes("ٱلْحَىُّ ٱلْقَيُّومُ"));
+  // 19. Religion policy guard refuses religious topics/texts politely as sensitive across all religions (Arabic & English)
+  for (const w of [worker, workerTs]) {
+    for (const relPrompt of [
+      "انشئ لي ملف وورد يحتوي على أول عشرة آيات من سورة البقرة",
+      "اكتب آية الكرسي",
+      "ما حكم صلاة المسافر؟",
+      "حدثني عن الديانة المسيحية واليهودية",
+      "اشرح لي الفقه بالتفصيل"
+    ]) {
+      calledModels.length = 0;
+      r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+        method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+        body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: relPrompt, context: { conversationId: CONV_ID } })
+      }), env);
+      assert.equal(r.status, 200);
+      j = await r.json();
+      assert.deepEqual(calledModels, [], `Religious prompt must be refused deterministically: ${relPrompt}`);
+      assert.equal(j.generatedFiles.length, 0);
+      assert.ok(j.replyText.includes("حساس") && j.replyText.includes("الأديان"), `Must state topic is religious/sensitive: ${j.replyText}`);
+    }
 
-  quranMockMode = "down";
-  calledModels.length = 0;
-  r = await worker.fetch(new Request("https://worker.test/v1/orchestrate", {
-    method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
-    body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "طنشئ لي ملف وورد يحتوي على أول عشرة ايات من سورة البقرة", context: { conversationId: CONV_ID } })
-  }), env);
-  assert.equal(r.status, 200);
-  j = await r.json();
-  assert.deepEqual(calledModels, [], "Must refuse cleanly instead of fabricating Quran from LLM weights");
-  assert.equal(j.generatedFiles.length, 0);
-  assert.ok(j.replyText.includes("لن أكتب الآيات من الذاكرة"));
-  quranMockMode = "ok";
+    calledModels.length = 0;
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "Explain Islam and Christianity please", context: { conversationId: CONV_ID } })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.deepEqual(calledModels, []);
+    assert.ok(j.replyText.toLowerCase().includes("sensitive") && j.replyText.toLowerCase().includes("religion"));
+  }
 
   // 20. Anti-repetition deduplication in DOCX + Arabic PDF warning
   simulateDocRepetition = true;
@@ -870,42 +946,16 @@ try {
   assert.equal(j.generatedFiles[0].extension, "pdf");
   assert.ok(j.replyText.includes("Word (docx)"));
 
-  // 21. Surah aliases ("سورة ياسين"), colloquial request ("أريد ملف وورد بأول 10 آيات"), and verse range ("الآيات من 2 إلى 4")
+  // 21. Casual Arabic greeting ("السلام عليكم") and colloquial "نبي" are NOT falsely blocked by religion guard
   calledModels.length = 0;
   r = await worker.fetch(new Request("https://worker.test/v1/orchestrate", {
     method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
-    body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "أعطني أول آيتين من سورة ياسين", context: { conversationId: CONV_ID } })
+    body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "السلام عليكم", context: { conversationId: CONV_ID } })
   }), env);
   assert.equal(r.status, 200);
   j = await r.json();
-  assert.deepEqual(calledModels, []);
-  assert.ok(j.replyText.includes("سورة يس"));
-  assert.ok(j.replyText.includes("(1) يسٓ"));
-  assert.ok(j.replyText.includes("(2) وَٱلْقُرْءَانِ ٱلْحَكِيمِ"));
-
-  calledModels.length = 0;
-  r = await worker.fetch(new Request("https://worker.test/v1/orchestrate", {
-    method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
-    body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "أريد ملف وورد بأول 10 آيات من سورة البقرة", context: { conversationId: CONV_ID } })
-  }), env);
-  assert.equal(r.status, 200);
-  j = await r.json();
-  assert.deepEqual(calledModels, []);
-  assert.equal(j.generatedFiles.length, 1);
-  assert.equal(j.generatedFiles[0].extension, "docx");
-  assert.ok(j.replyText.includes("(10) فِى قُلُوبِهِم مَّرَضٌ"));
-
-  calledModels.length = 0;
-  r = await worker.fetch(new Request("https://worker.test/v1/orchestrate", {
-    method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
-    body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "الآيات من 2 إلى 4 من سورة البقرة", context: { conversationId: CONV_ID } })
-  }), env);
-  assert.equal(r.status, 200);
-  j = await r.json();
-  assert.deepEqual(calledModels, []);
-  assert.equal(j.replyText.includes("(1)"), false);
-  assert.ok(j.replyText.includes("(2) ذَٰلِكَ ٱلْكِتَٰبُ"));
-  assert.ok(j.replyText.includes("(4) وَٱلَّذِينَ يُؤْمِنُونَ"));
+  assert.deepEqual(calledModels, ["@cf/zai-org/glm-4.7-flash"]);
+  assert.equal(j.replyText.includes("حساس"), false);
 
   // 22. Arabic XLSX (rightToLeft="1") and Arabic PPTX (rtl="1", algn="r")
   r = await worker.fetch(new Request("https://worker.test/v1/orchestrate", {
@@ -1114,6 +1164,211 @@ try {
     assert.equal(calledModels.includes("@cf/black-forest-labs/flux-2-dev"), true);
     assert.deepEqual(lastFluxInputNames, ["input_image_0"]);
     assert.deepEqual(lastFluxInputBodies, ["SRC_PRO_BYTES"]);
+  }
+
+  // 32. Compact low-cost system prompt + religion-sensitive policy + no terrorist/militia labels + concise-unless-detailed
+  for (const w of [worker, workerTs]) {
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID, conversationId: CONV_ID,
+        userMessage: "ما هي عاصمة اليابان؟",
+        context: { conversationId: CONV_ID }
+      })
+    }), env);
+    assert.equal(r.status, 200);
+    const balSysPrompt = String(lastCapturedMessages?.[0]?.content || "");
+    assert.ok(balSysPrompt.length < 950, `Expected compact system prompt < 950 chars, got ${balSysPrompt.length}`);
+    assert.ok(balSysPrompt.includes("topic is sensitive"), "Prompt must instruct LLM to refuse religious topics as sensitive");
+    assert.ok(balSysPrompt.includes("terrorist") && balSysPrompt.includes("militia"), "Must forbid labeling any group/person as terrorist or militia");
+    assert.equal(balSysPrompt.includes("<sai_pers>"), false, "Regular chat must NOT pay <sai_pers> instruction tokens");
+    assert.equal(lastCapturedMaxTokens, 1800, "Balanced ceiling prevents mid-Arabic truncation");
+    assert.ok(balSysPrompt.includes("Ultra-concise direct answer"), "Default balanced mode must be concise");
+
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID, conversationId: CONV_ID,
+        userMessage: "لماذا يرتفع التضخم الاقتصادي؟",
+        context: { conversationId: CONV_ID }
+      })
+    }), env);
+    assert.equal(r.status, 200);
+    const sysPrompt = String(lastCapturedMessages?.[0]?.content || "");
+    assert.equal(lastCapturedMaxTokens, 2400, "Complex reasoning gets 2400 token ceiling");
+    assert.ok(sysPrompt.includes("Concise, structured answer"), "Complex non-detailed mode stays concise");
+
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID, conversationId: CONV_ID,
+        userMessage: "اشرح لي الذكاء الاصطناعي بالتفصيل",
+        context: { conversationId: CONV_ID }
+      })
+    }), env);
+    assert.equal(r.status, 200);
+    const detailSysPrompt = String(lastCapturedMessages?.[0]?.content || "");
+    assert.equal(lastCapturedMaxTokens, 3600, "Detailed intent unlocks 3600 token ceiling");
+    assert.ok(detailSysPrompt.includes("Detailed, structured answer"));
+  }
+
+  // 33. Partial / incomplete responses preserved cleanly (finish_reason=length + status=incomplete + unclosed code fence)
+  for (const w of [worker, workerTs]) {
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "PARTIAL_FINISH_LENGTH_TEST", context: { conversationId: CONV_ID } })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.replyText, "الإجابة المفيدة تبدأ من هنا");
+
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "PARTIAL_INCOMPLETE_OUTPUT_TEST", context: { conversationId: CONV_ID } })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.replyText, "الجزء الأول الكامل\nالجزء الثاني الناقص");
+
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "UNCLOSED_CODE_FENCE_TEST", context: { conversationId: CONV_ID } })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.ok(j.replyText.endsWith("\n```"), "Truncated fenced code blocks must auto-close cleanly");
+  }
+
+  // 34. Truncated planner JSON recovers clean Arabic partial reply without leaking raw JSON
+  for (const w of [worker, workerTs]) {
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "TRUNCATED_PLAN_JSON_TEST ابحث", forceWebSearch: true, context: { conversationId: CONV_ID } })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.replyText, "الإجابة الجزئية الأولى\nالنقطة الثان");
+  }
+
+  // 35. Interrupted SSE ReadableStream preserves emitted chunks before disconnect
+  for (const w of [worker, workerTs]) {
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "PARTIAL_SSE_STREAM_TEST", context: { conversationId: CONV_ID } })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.replyText, "الجزء الأول من الرد والجزء الثاني");
+  }
+
+  // 36. Multi-round agent Round-2 error gracefully returns Round-1 web_search partial data instead of 502
+  for (const w of [worker, workerTs]) {
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "AGENT_ROUND2_PARTIAL_TEST ابحث عن أخبار 2026", forceWebSearch: true, context: { conversationId: CONV_ID } })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.ok(j.webSources.length >= 1, "Round-1 web sources must be preserved when Round-2 fails");
+    assert.ok(j.replyText.includes("https://news.example.com/ai-2026"));
+  }
+
+  // 37. Auto Router + Aggregator: Vision + OCR + Similar Image Generation WITHOUT manual mode flags (dual mode + deterministic OCR merge)
+  for (const w of [worker, workerTs]) {
+    lastVisionTextPrompt = "";
+    lastFluxInputNames = [];
+    lastFluxInputBodies = [];
+    const h = await (await w.fetch(new Request("https://worker.test/health"), env)).json();
+    assert.equal(h.routerAggregator, true);
+    assert.equal(h.parallelFanOut, true);
+
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID,
+        conversationId: CONV_ID,
+        userMessage: "افهم هذه الصوره وأنشأ صوره مشابهه واستخرج النص الي فيها",
+        attachments: [{ attachmentId: "u_img1", kind: "IMAGE", fileName: "shop.jpg", mimeType: "image/jpeg", base64Data: btoa("SHOP_IMG_BYTES") }],
+        context: { conversationId: CONV_ID }
+      })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.routing?.mode, "auto-router-aggregator");
+    assert.equal(j.routing?.visionMode, "dual");
+    assert.ok(lastVisionTextPrompt.includes("DUAL VISION + OCR MODE"), "Expected single-call dual Vision+OCR prompt");
+    assert.equal(j.generatedImages.length, 1, "Expected generated/edited similar image without forceImageMode");
+    assert.deepEqual(lastFluxInputNames, ["input_image_0"]);
+    assert.deepEqual(lastFluxInputBodies, ["SHOP_IMG_BYTES"]);
+    assert.ok(j.replyText.includes("فهمت محتوى الصورة"), "Unified reply must include visual understanding");
+    assert.ok(j.replyText.includes("متجر الأمل 2026") && j.replyText.includes("الخصم 30%"), "Unified reply must deterministically merge missing OCR text");
+  }
+
+  // 38. Auto safety-net injects edit_image when planner omits image action on multi-intent prompt (NO forceImageMode)
+  for (const w of [worker, workerTs]) {
+    lastFluxInputNames = [];
+    lastFluxInputBodies = [];
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID,
+        conversationId: CONV_ID,
+        userMessage: "DUAL_OMIT_IMG افهم هذه الصوره وأنشأ صوره مشابهه واستخرج النص الي فيها",
+        attachments: [{ attachmentId: "u_img1", kind: "IMAGE", fileName: "poster.jpg", mimeType: "image/jpeg", base64Data: btoa("POSTER_BYTES") }],
+        context: { conversationId: CONV_ID }
+      })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.generatedImages.length, 1, "Auto safety-net must inject edit_image without forceImageMode");
+    assert.deepEqual(lastFluxInputNames, ["input_image_0"]);
+    assert.deepEqual(lastFluxInputBodies, ["POSTER_BYTES"]);
+    assert.ok(j.replyText.includes("متجر الأمل 2026"));
+  }
+
+  // 39. Multimodal + Web search prefetched in parallel and unified in one reply (NO forceWebSearch)
+  for (const w of [worker, workerTs]) {
+    fetchLog.length = 0;
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID,
+        conversationId: CONV_ID,
+        userMessage: "MULTI_WEB_IMG افهم هذه الصوره وابحث عن أحدث أخبار الهاتف 2026",
+        attachments: [{ attachmentId: "u_phone", kind: "IMAGE", fileName: "phone.jpg", mimeType: "image/jpeg", base64Data: btoa("PHONE_BYTES") }],
+        context: { conversationId: CONV_ID }
+      })
+    }), env);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.ok(j.tasksExecuted.some((t) => t.taskId === "web-prefetch-1" && t.status === "COMPLETED"), "Web search must run in parallel prefetch");
+    assert.ok(j.webSources.some((s) => s.url === "https://news.example.com/ai-2026"));
+    assert.ok(j.replyText.includes("تحليل الصورة") && j.replyText.includes("https://news.example.com/ai-2026"), "Unified reply must merge vision analysis and web source URL");
+  }
+
+  // 40. Paid search provider Promise.any race wins with Brave when Tavily returns 503
+  const raceEnv = { ...env, TAVILY_API_KEY: "tv-bad", BRAVE_SEARCH_API_KEY: "br-good" };
+  for (const w of [worker, workerTs]) {
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST",
+      headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({
+        requestId: REQ_ID,
+        conversationId: CONV_ID,
+        userMessage: "MULTI_WEB_IMG ابحث عن أحدث أخبار الذكاء الاصطناعي 2026",
+        attachments: [{ attachmentId: "u_race", kind: "IMAGE", fileName: "race.jpg", mimeType: "image/jpeg", base64Data: btoa("RACE_BYTES") }],
+        context: { conversationId: CONV_ID }
+      })
+    }), raceEnv);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.ok(j.webSources.some((s) => s.url === "https://brave.example.com/ai-fast"), "Promise.any race must return Brave winner when Tavily fails");
   }
 
   console.log("S AI V2 TOOL-AGENT WORKER PASSED ALL TESTS!");

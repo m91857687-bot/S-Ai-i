@@ -192,6 +192,23 @@ class OrchestratorAndContextTest {
 
                 val recentForUnrelatedChat = manager.resolveRecentContextImages("مرحبا ما أخبارك؟", multiImgHistory, null, ctx2)
                 assertTrue(recentForUnrelatedChat.isEmpty())
+
+                val (unrelatedExplicit, unrelatedCandidate) = manager.resolveCandidateReferenceImage(
+                    userPrompt = "ما حكم صلاة المسافر؟",
+                    messages = multiImgHistory,
+                    explicitEditTarget = null,
+                    contextState = ctx2
+                )
+                assertEquals(null, unrelatedExplicit)
+                assertEquals(null, unrelatedCandidate)
+
+                val longMsgs = (1..18).map { idx ->
+                    ChatMessage(id = idx.toLong(), text = "R$idx " + "م".repeat(1800), fromUser = idx % 2 == 1)
+                }
+                val trimmedHistory = manager.buildHistoryPayload(longMsgs)
+                assertEquals(14, trimmedHistory.size)
+                assertTrue(trimmedHistory.first().content.length <= 325)
+                assertTrue(trimmedHistory.last().content.length <= 1405)
             } finally {
                 tempUserCat.delete()
             }
