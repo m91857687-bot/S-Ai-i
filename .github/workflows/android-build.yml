@@ -26,6 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,38 +40,41 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 36 packages
+      # Use the runner's preinstalled SDK directly. Avoid setup-android's
+      # interactive license prompt, which was stopping this workflow.
+      - name: Accept Android SDK licenses and install required packages
         shell: bash
         run: |
           set -euo pipefail
-          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$SDKMANAGER" ]]; then
-            SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager -print -quit)"
-          fi
-          if [[ -z "${SDKMANAGER:-}" || ! -x "$SDKMANAGER" ]]; then
-            echo "Android sdkmanager was not found under ${ANDROID_HOME}" >&2
+
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print | sort -V | tail -n 1)"
+          if [[ -z "$SDKMANAGER" || ! -x "$SDKMANAGER" ]]; then
+            echo "sdkmanager was not found under $ANDROID_HOME/cmdline-tools" >&2
             exit 1
           fi
 
           echo "Using sdkmanager: $SDKMANAGER"
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
 
-          # Retry transient Google repository/network errors instead of failing immediately.
           for attempt in 1 2 3; do
             if "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
               "platform-tools" \
               "platforms;android-36" \
               "build-tools;36.0.0"; then
-              exit 0
+              break
             fi
-            echo "Android SDK installation attempt ${attempt} failed."
-            if [[ "$attempt" -lt 3 ]]; then sleep 15; fi
+
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "Android SDK package installation failed after 3 attempts." >&2
+              exit 1
+            fi
+
+            echo "SDK installation attempt $attempt failed; retrying..."
+            sleep 15
           done
-          echo "Could not install the required Android SDK 36 packages." >&2
-          exit 1
+
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -109,18 +116,11 @@ jobs:
         run: |
           set -euo pipefail
           GRADLE_PROPS=()
-          if [[ -n "$SUPABASE_URL_VAR" ]]; then
-            GRADLE_PROPS+=("-PSUPABASE_URL=$SUPABASE_URL_VAR")
-          fi
-          if [[ -n "$SUPABASE_ANON_KEY_VAR" ]]; then
-            GRADLE_PROPS+=("-PSUPABASE_ANON_KEY=$SUPABASE_ANON_KEY_VAR")
-          fi
-          if [[ -n "$S_AI_API_BASE_URL_VAR" ]]; then
-            GRADLE_PROPS+=("-PS_AI_API_BASE_URL=$S_AI_API_BASE_URL_VAR")
-          fi
-          if [[ -n "$S_AI_ADMIN_GATEWAY_URL_VAR" ]]; then
-            GRADLE_PROPS+=("-PS_AI_ADMIN_GATEWAY_URL=$S_AI_ADMIN_GATEWAY_URL_VAR")
-          fi
+
+          [[ -z "$SUPABASE_URL_VAR" ]] || GRADLE_PROPS+=("-PSUPABASE_URL=$SUPABASE_URL_VAR")
+          [[ -z "$SUPABASE_ANON_KEY_VAR" ]] || GRADLE_PROPS+=("-PSUPABASE_ANON_KEY=$SUPABASE_ANON_KEY_VAR")
+          [[ -z "$S_AI_API_BASE_URL_VAR" ]] || GRADLE_PROPS+=("-PS_AI_API_BASE_URL=$S_AI_API_BASE_URL_VAR")
+          [[ -z "$S_AI_ADMIN_GATEWAY_URL_VAR" ]] || GRADLE_PROPS+=("-PS_AI_ADMIN_GATEWAY_URL=$S_AI_ADMIN_GATEWAY_URL_VAR")
 
           ./gradlew \
             :app:assembleDebug \
@@ -128,6 +128,14 @@ jobs:
             :admin:assembleDebug \
             :admin:assembleRelease \
             --no-daemon --stacktrace "${GRADLE_PROPS[@]}"
+
+      - name: Verify APK outputs
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$(find app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$(find admin/build/outputs/apk -type f -name '*.apk' -print -quit)"
 
       - name: Upload S-AI Debug APK
         if: always()
