@@ -29,7 +29,7 @@ const bad = (s, error) => ok({ success: false, error }, s);
 const hasRtl = (v) => /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(String(v || ""));
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const url = new URL(request.url), sbUrl = cleanUrl(env.SUPABASE_URL);
     const sbKey = String(env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_ANON_KEY || env.SUPABASE_SERVER_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
@@ -57,11 +57,16 @@ export default {
       if (!authUser) return bad(401, "Invalid or expired authentication session.");
       const uid = authUser.id, p = url.pathname;
       if (p.startsWith("/v1/admin")) return await handleAdmin(request, url, env, authUser, sbUrl);
+
+      const guard = await checkUserAccessAndConfig(env, sbUrl, authUser);
+      if (guard.blocked) return bad(guard.status || 403, guard.error);
+      if (request.method === "GET" && p === "/v1/app-config") return ok({ success: true, appConfig: normalizeAppConfig(guard.appConfig) });
       if (request.method === "POST" && p === "/v1/account/ensure-ecosystem") return ok({ success: true, assigned: true, ecosystemSlot: 1 });
+      if (request.method === "POST" && p === "/v1/reports") return await handleSubmitReport(request, env, authUser, jwt, sbUrl, sbKey);
       if (p === "/v1/personalization") return await handlePersonalization(request, env, uid, jwt, sbUrl, sbKey);
       if (request.method !== "POST") return bad(405, "Method not allowed");
-      if (p === "/v1/orchestrate") return await handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey);
-      if (p === "/v1/transcribe") return await handleTranscribe(request, env);
+      if (p === "/v1/orchestrate") return await handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey, authUser, guard.appConfig, ctx);
+      if (p === "/v1/transcribe") return await handleTranscribe(request, env, uid, sbUrl, authUser, guard.appConfig, ctx);
       if (p === "/v1/files" || p === "/v1/files/inspect") return await handleInspect(request, env);
       return bad(404, "Not found");
     } catch (e) {
@@ -75,8 +80,119 @@ async function verifyJwtUser(token, sbUrl, key) {
     const r = await fetch(`${sbUrl}/auth/v1/user`, { headers: { apikey: key, Authorization: `Bearer ${token}` } });
     if (!r.ok) return null;
     const d = await r.json().catch(() => null);
-    return d && typeof d.id === "string" && d.id.trim() ? { id: d.id.trim(), email: String(d.email || "").trim().toLowerCase() } : null;
+    return d && typeof d.id === "string" && d.id.trim()
+      ? { id: d.id.trim(), email: String(d.email || "").trim().toLowerCase(), bannedUntil: d.banned_until || null }
+      : null;
   } catch { return null; }
+}
+
+const DEFAULT_APP_CONFIG = {
+  maintenance_mode: false,
+  maintenance_message: "التطبيق تحت الصيانة حاليًا، يرجى المحاولة بعد قليل.",
+  allow_image_gen: true,
+  allow_web_search: true,
+  allow_file_gen: true,
+  allow_voice: true,
+  global_notice: ""
+};
+
+function normalizeAppConfig(raw) {
+  const c = raw && typeof raw === "object" ? raw : {};
+  return {
+    maintenance_mode: Boolean(c.maintenance_mode ?? c.maintenanceMode ?? false),
+    maintenance_message: String(c.maintenance_message ?? c.maintenanceMessage ?? DEFAULT_APP_CONFIG.maintenance_message),
+    allow_image_gen: (c.allow_image_gen ?? c.allowImageGen) !== false,
+    allow_web_search: (c.allow_web_search ?? c.allowWebSearch) !== false,
+    allow_file_gen: (c.allow_file_gen ?? c.allowFileGen) !== false,
+    allow_voice: (c.allow_voice ?? c.allowVoice) !== false,
+    global_notice: String(c.global_notice ?? c.globalNotice ?? "")
+  };
+}
+
+async function checkUserAccessAndConfig(env, sbUrl, authUser) {
+  if (authUser.bannedUntil) {
+    const untilMs = Date.parse(authUser.bannedUntil);
+    if (Number.isFinite(untilMs) && untilMs > Date.now()) {
+      return { blocked: true, status: 403, error: "تم حظر حسابك من استخدام التطبيق. تواصل مع الإدارة." };
+    }
+  }
+  const srvKey = String(env.SUPABASE_SERVER_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!srvKey) return { blocked: false, appConfig: DEFAULT_APP_CONFIG };
+  const adminEmail = String(env.ADMIN_EMAIL || "m70856991@gmail.com").trim().toLowerCase();
+  const h = { apikey: srvKey, Authorization: `Bearer ${srvKey}` };
+  try {
+    const [banR, cfgR] = await Promise.all([
+      fetchTimed(`${sbUrl}/rest/v1/sai_banned_users?user_id=eq.${encodeURIComponent(authUser.id)}&is_banned=eq.true&select=reason&limit=1`, { headers: h }, 2200).catch(() => null),
+      fetchTimed(`${sbUrl}/rest/v1/sai_app_config?id=eq.1&limit=1`, { headers: h }, 2200).catch(() => null)
+    ]);
+    const banArr = banR?.ok ? await banR.json().catch(() => []) : [];
+    if (Array.isArray(banArr) && banArr[0]) {
+      const reason = String(banArr[0].reason || "").trim();
+      return { blocked: true, status: 403, error: reason ? `تم حظر حسابك من استخدام التطبيق: ${reason}` : "تم حظر حسابك من استخدام التطبيق. تواصل مع الإدارة." };
+    }
+    const cfgArr = cfgR?.ok ? await cfgR.json().catch(() => []) : [];
+    const appConfig = normalizeAppConfig(Array.isArray(cfgArr) ? cfgArr[0] : null);
+    if (appConfig.maintenance_mode && authUser.email !== adminEmail) {
+      return { blocked: true, status: 503, error: appConfig.maintenance_message || DEFAULT_APP_CONFIG.maintenance_message };
+    }
+    return { blocked: false, appConfig };
+  } catch {
+    return { blocked: false, appConfig: DEFAULT_APP_CONFIG };
+  }
+}
+
+const isUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(v || "").trim());
+
+function logRequestRun(env, sbUrl, entry, ctx) {
+  const srvKey = String(env.SUPABASE_SERVER_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  if (!srvKey || !sbUrl || !isUuid(entry?.owner_id)) return;
+  const nowIso = new Date().toISOString();
+  const payload = {
+    request_id: isUuid(entry.request_id) ? entry.request_id.trim() : crypto.randomUUID(),
+    owner_id: entry.owner_id,
+    user_email: String(entry.user_email || "").slice(0, 200),
+    conversation_id: isUuid(entry.conversation_id) ? entry.conversation_id.trim() : null,
+    ecosystem_id: 1,
+    status: entry.status === "FAILED" ? "FAILED" : "COMPLETED",
+    error_message: entry.error_message ? String(entry.error_message).slice(0, 500) : null,
+    endpoint: String(entry.endpoint || "/v1/orchestrate").slice(0, 80),
+    task_summary: String(entry.task_summary || "").slice(0, 400),
+    models_used: Array.isArray(entry.models_used) ? entry.models_used.slice(0, 8) : [],
+    auto_routes: Array.isArray(entry.auto_routes) ? entry.auto_routes.slice(0, 10) : [],
+    elapsed_ms: Math.max(0, Math.round(Number(entry.elapsed_ms || 0))),
+    started_at: entry.started_at || nowIso,
+    updated_at: nowIso,
+    completed_at: nowIso
+  };
+  const p = fetch(`${sbUrl}/rest/v1/sai_request_runs?on_conflict=request_id`, {
+    method: "POST",
+    headers: { apikey: srvKey, Authorization: `Bearer ${srvKey}`, "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify(payload)
+  }).catch(() => {});
+  if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(p);
+}
+
+async function handleSubmitReport(request, env, authUser, jwt, sbUrl, sbKey) {
+  const b = await request.json().catch(() => ({}));
+  const reason = String(b.reason || "").trim().slice(0, 200);
+  if (!reason) return bad(400, "Report reason is required.");
+  const srvKey = String(env.SUPABASE_SERVER_KEY || env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  const apiKey = srvKey || sbKey, auth = srvKey || jwt;
+  const r = await fetch(`${sbUrl}/rest/v1/sai_content_reports`, {
+    method: "POST",
+    headers: { apikey: apiKey, Authorization: `Bearer ${auth}`, "content-type": "application/json", Prefer: "return=minimal" },
+    body: JSON.stringify({
+      owner_id: authUser.id,
+      user_email: authUser.email || "",
+      conversation_id: b.conversationId ? String(b.conversationId).slice(0, 120) : null,
+      message_id: b.messageId !== undefined && b.messageId !== null ? String(b.messageId).slice(0, 120) : null,
+      reason,
+      details: String(b.details || "").slice(0, 1000),
+      message_excerpt: String(b.messageExcerpt || "").slice(0, 600),
+      status: "open"
+    })
+  });
+  return r.ok ? ok({ success: true }) : bad(r.status, await r.text());
 }
 
 const SURAH_NAMES = [
@@ -226,13 +342,18 @@ function resolveImagePool(rawImgs, explicitRef, candidateRef, recentRefs, msg, f
   return pool;
 }
 
-async function handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey) {
-  const b = await request.json(), startedAt = Date.now();
+async function handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey, authUser = null, appConfig = null, ctx = null) {
+  const b = await request.json(), startedAt = Date.now(), startedIso = new Date(startedAt).toISOString();
   const msg = String(b.userMessage || "").trim(), cid = String(b.conversationId || "").trim(), rid = String(b.requestId || "").trim();
   const rawAtt = Array.isArray(b.attachments) ? b.attachments : [];
   const rawImgs = rawAtt.filter((a) => isKind(a, "IMAGE")), docs = rawAtt.filter((a) => isKind(a, "DOCUMENT") || isKind(a, "ARCHIVE")), auds = rawAtt.filter((a) => isKind(a, "AUDIO"));
   const forceImg = Boolean(b.forceImageMode), forceWeb = Boolean(b.forceWebSearch);
   if ((!msg && !rawAtt.length && !b.explicitReferenceImage) || !cid || !rid) return bad(400, "Missing request identifiers or empty message.");
+
+  const cfg = normalizeAppConfig(appConfig);
+  if (forceImg && !cfg.allow_image_gen) return bad(403, "ميزة إنشاء الصور معطّلة مؤقتاً من الإدارة.");
+  if (forceWeb && !cfg.allow_web_search) return bad(403, "ميزة البحث بالويب معطّلة مؤقتاً من الإدارة.");
+  if (auds.length && !cfg.allow_voice) return bad(403, "ميزة الإدخال الصوتي معطّلة مؤقتاً من الإدارة.");
 
   const db = createDb(env, uid, jwt, sbUrl, sbKey), clientHist = sanitizeHistory(b.history, 24);
   const [serverHist, pers] = db.enabled
@@ -246,6 +367,14 @@ async function handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey) {
   const tasks = [], genImgs = [], genFiles = [], resolved = [], webSources = [];
   let effectiveMsg = msg, visionText = "", docText = "";
 
+  const logFail = (statusCode, errMsg, routes = []) => {
+    logRequestRun(env, sbUrl, { request_id: rid, owner_id: uid, user_email: authUser?.email, conversation_id: cid, status: "FAILED", error_message: errMsg, endpoint: "/v1/orchestrate", task_summary: msg.slice(0, 180), auto_routes: routes, elapsed_ms: Date.now() - startedAt, started_at: startedIso }, ctx);
+    return bad(statusCode, errMsg);
+  };
+  const logSuccess = (routes = [], summary = "") => {
+    logRequestRun(env, sbUrl, { request_id: rid, owner_id: uid, user_email: authUser?.email, conversation_id: cid, status: "COMPLETED", endpoint: "/v1/orchestrate", task_summary: summary || msg.slice(0, 180), models_used: tasks.map((t) => t.role), auto_routes: routes, elapsed_ms: Date.now() - startedAt, started_at: startedIso }, ctx);
+  };
+
   if (auds.length) {
     const ar = await runWhisper({ ...auds[0], languageHint: auds[0].languageHint || b.languageHint }, env);
     tasks.push(taskRec("audio-1", "SPEECH_TO_TEXT", ar.success, ar.text || ar.error));
@@ -254,8 +383,12 @@ async function handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey) {
 
   const imgs = resolveImagePool(rawImgs, b.explicitReferenceImage, b.candidateContextImage, b.recentContextImages, effectiveMsg, forceImg);
   const route = buildAutoRoute(effectiveMsg, imgs, docs, forceImg, forceWeb);
+  if (!cfg.allow_image_gen) { route.wantsImg = false; route.wantsImgEdit = false; }
+  if (!cfg.allow_web_search) { route.wantsWeb = false; }
+  if (!cfg.allow_file_gen) { route.wantsFile = false; }
   const earlyExit = async (replyText, task) => {
     if (db.enabled) await db.post("/rest/v1/messages", { conversation_id: cid, owner_id: uid, role: "assistant", content: replyText, request_id: rid });
+    logSuccess(route.autoDetected, task?.summary || replyText.slice(0, 160));
     return ok({ success: true, requestId: rid, replyText, tasksExecuted: [task], generatedImages: [], generatedFiles: [], resolvedAttachments: resolved, webSources: [], pendingQuestionPrompt: b.context?.pendingQuestionPrompt || null, activeReferenceImageId: b.context?.activeReferenceImageId || null, routing: { mode: "auto-router-aggregator", visionMode: route.visionMode, autoDetected: route.autoDetected, elapsedMs: Date.now() - startedAt } });
   };
   if (isReligionIntent(effectiveMsg)) {
@@ -267,12 +400,12 @@ async function handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey) {
     return earlyExit("📖⚠️ تعذر الوصول إلى مصدر المصحف الموثوق حالياً. حرصاً على قدسية القرآن الكريم وعدم تحريف أي حرف، لن أكتب الآيات من الذاكرة — يرجى المحاولة مرة أخرى بعد قليل.", taskRec("quran-verify", "ORCHESTRATOR", false, "تعذر التحقق من مصدر المصحف الموثوق"));
   }
 
-  const useAgent = imgs.length > 0 || docs.length > 0 || forceImg || forceWeb || needsToolAgent(effectiveMsg);
+  const useAgent = imgs.length > 0 || docs.length > 0 || (forceImg && cfg.allow_image_gen) || (forceWeb && cfg.allow_web_search) || (needsToolAgent(effectiveMsg) && (cfg.allow_image_gen || cfg.allow_web_search || cfg.allow_file_gen || isOcrIntent(effectiveMsg) || isMemoryCue(effectiveMsg)));
   let reply = "";
-  if (quranCtx?.verified && quranCtx.wantsFile && !route.wantsImg && !isMemoryCue(effectiveMsg) && !quranCtx.wantsComment) {
+  if (quranCtx?.verified && quranCtx.wantsFile && cfg.allow_file_gen && !route.wantsImg && !isMemoryCue(effectiveMsg) && !quranCtx.wantsComment) {
     const fr = await runFileGen(effectiveMsg, inferFmt(effectiveMsg), [{ title: quranCtx.title, verifiedDocSpec: quranCtx.verifiedDocSpec }], env);
     tasks.push(taskRec("quran-verify", "ORCHESTRATOR", true, `📖 تم توثيق ${quranCtx.title} من ${quranCtx.source}`), taskRec("file-1", "DOCUMENT_OCR", fr.success, fr.success ? fr.text : fr.error, [], fr.file ? [fr.file.attachmentId] : []));
-    if (!fr.success || !fr.file) return bad(502, fr.error || "تعذر إنشاء الملف.");
+    if (!fr.success || !fr.file) return logFail(502, fr.error || "تعذر إنشاء الملف.", route.autoDetected);
     genFiles.push(fr.file);
     reply = `${quranCtx.fullText}\n\n${fr.text}`;
   } else if (quranCtx?.verified && !useAgent && !quranCtx.wantsComment) {
@@ -287,7 +420,7 @@ async function handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey) {
       sr = await runChat(quranPrompt, history, pers, env, Array.isArray(b.context?.recentTaskResults) ? b.context.recentTaskResults.slice(-3) : []);
     }
     tasks.push(taskRec("chat-1", "CHAT_WRITING_CODE", sr.success, sr.text || sr.error));
-    if (!sr.success) return bad(502, sr.error || "تعذر الحصول على رد من النموذج.");
+    if (!sr.success) return logFail(502, sr.error || "تعذر الحصول على رد من النموذج.", route.autoDetected);
     reply = await extractAndApplyPersDirective(sr.text || "", db, uid, pers);
   } else {
     const prefetchUrls = extractUrls(effectiveMsg), prefetchWeb = route.wantsWeb && (imgs.length > 0 || docs.length > 0);
@@ -307,7 +440,7 @@ async function handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey) {
         for (const a of imgs) resolved.push({ attachmentId: a.attachmentId, kind: "IMAGE", summary: visionText.slice(0, 1200) });
       }
       tasks.push(taskRec("vision-1", "VISION", visRes.success, visRes.text || visRes.error, imgs.map((a) => a.attachmentId)));
-      if (!visRes.success && !route.wantsImg && !route.wantsFile && !prefetchWeb) return bad(502, visRes.error || "تعذر تحليل الصورة.");
+      if (!visRes.success && !route.wantsImg && !route.wantsFile && !prefetchWeb) return logFail(502, visRes.error || "تعذر تحليل الصورة.", route.autoDetected);
     }
     let prefetchedWebObs = "";
     if (preWebRes) {
@@ -331,8 +464,8 @@ async function handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey) {
     if (imgs.length && !docs.length && !route.wantsImg && !route.wantsWeb && visionText && (!effectiveMsg || directOcrOnly)) {
       reply = visionText;
     } else {
-      const loopOut = await runAgentLoop({ msg: effectiveMsg, route, visionText, docText, prefetchedWebObs, history, pers, imgs, forceImg, forceWeb, quranCtx, hasExplicitRef: Boolean(b.explicitReferenceImage), recentTaskResults: Array.isArray(b.context?.recentTaskResults) ? b.context.recentTaskResults.slice(-6) : [], db, uid, tasks, resolved, genImgs, genFiles, webSources }, env);
-      if (loopOut.fatalError) return bad(502, loopOut.fatalError);
+      const loopOut = await runAgentLoop({ msg: effectiveMsg, route, visionText, docText, prefetchedWebObs, history, pers, imgs, forceImg: forceImg && cfg.allow_image_gen, forceWeb: forceWeb && cfg.allow_web_search, quranCtx, hasExplicitRef: Boolean(b.explicitReferenceImage), recentTaskResults: Array.isArray(b.context?.recentTaskResults) ? b.context.recentTaskResults.slice(-6) : [], db, uid, tasks, resolved, genImgs, genFiles, webSources }, env);
+      if (loopOut.fatalError) return logFail(502, loopOut.fatalError, route.autoDetected);
       reply = loopOut.reply;
     }
   }
@@ -345,6 +478,7 @@ async function handleOrchestrate(request, env, uid, jwt, sbUrl, sbKey) {
     routing: { mode: "auto-router-aggregator", visionMode: route.visionMode, autoDetected: route.autoDetected, elapsedMs: Date.now() - startedAt }
   };
   if (db.enabled) await db.post("/rest/v1/messages", { conversation_id: cid, owner_id: uid, role: "assistant", content: out.replyText, request_id: rid });
+  logSuccess(route.autoDetected, tasks.map((t) => t.role).join(", ") || msg.slice(0, 140));
   return ok(out);
 }
 
@@ -809,10 +943,12 @@ async function runWhisper(att, env) {
   return { success: true, text, lang: r?.transcription_info?.language || (isAr ? "ar" : (rawHint || null)) };
 }
 
-async function handleTranscribe(request, env) {
-  const b = await request.json();
+async function handleTranscribe(request, env, uid = null, sbUrl = "", authUser = null, appConfig = null, ctx = null) {
+  if (normalizeAppConfig(appConfig).allow_voice === false) return bad(403, "ميزة الإدخال الصوتي معطّلة مؤقتاً من الإدارة.");
+  const b = await request.json(), startedAt = Date.now();
   if (!b.audioBase64) return bad(400, "Missing audioBase64");
   const r = await runWhisper({ base64Data: b.audioBase64, languageHint: b.languageHint }, env);
+  logRequestRun(env, sbUrl, { owner_id: uid, user_email: authUser?.email, status: r.success ? "COMPLETED" : "FAILED", error_message: r.error || null, endpoint: "/v1/transcribe", task_summary: r.success ? "تفريغ صوتي" : (r.error || "فشل التفريغ"), models_used: ["@cf/openai/whisper-large-v3-turbo"], auto_routes: ["voice"], elapsed_ms: Date.now() - startedAt }, ctx);
   return r.success ? ok({ success: true, text: r.text, detectedLanguage: r.lang }) : bad(502, r.error);
 }
 
@@ -1353,20 +1489,54 @@ async function handleAdmin(request, url, env, authUser, sbUrl) {
   if (!srvKey) return bad(503, "Admin operations require SUPABASE_SERVICE_ROLE_KEY on the worker.");
   const srvHeaders = (extra = {}) => ({ apikey: srvKey, Authorization: `Bearer ${srvKey}`, ...extra });
   const sb = (p, init = {}) => fetch(`${sbUrl}${p}`, { ...init, headers: srvHeaders(init.headers) });
-  const sbJson = async (p, init, outKey) => { const r = await sb(p, init); return !r.ok ? bad(r.status, await r.text()) : ok({ success: true, ...(outKey ? { [outKey]: await r.json() } : {}) }); };
+  const unwrapSingle = (val) => (Array.isArray(val) ? val[0] || null : val);
+  const sbJson = async (p, init, outKey, single = false) => {
+    const r = await sb(p, init);
+    if (!r.ok) return bad(r.status, await r.text());
+    const data = await r.json().catch(() => null);
+    return ok({ success: true, ...(outKey ? { [outKey]: single ? unwrapSingle(data) : data } : {}) });
+  };
   const path = url.pathname, m = request.method;
 
   if (m === "GET" && path === "/v1/admin/overview") {
-    const [sR, wR, dR] = await Promise.all([
+    const [sR, wR, dR, cfgR, uR, aR, rR] = await Promise.all([
       sb("/rest/v1/rpc/admin_get_overview_stats", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
       sb("/rest/v1/sai_worker_nodes?select=*&order=ecosystem_id.asc,created_at.asc"),
-      sb("/rest/v1/sai_distribution_config?id=eq.1&limit=1")
+      sb("/rest/v1/sai_distribution_config?id=eq.1&limit=1"),
+      sb("/rest/v1/sai_app_config?id=eq.1&limit=1"),
+      sb("/rest/v1/rpc/admin_list_users", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ p_limit: 200 }) }),
+      sb("/rest/v1/rpc/admin_list_activity", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ p_limit: 60 }) }),
+      sb("/rest/v1/sai_content_reports?select=*&order=created_at.desc&limit=60")
     ]);
-    const [stats, workers, distArr] = await Promise.all([sR.ok ? sR.json().catch(() => ({})) : {}, wR.ok ? wR.json().catch(() => []) : [], dR.ok ? dR.json().catch(() => []) : []]);
+    const [stats, workers, distArr, cfgArr, users, activity, reports] = await Promise.all([
+      sR.ok ? sR.json().catch(() => ({})) : {},
+      wR.ok ? wR.json().catch(() => []) : [],
+      dR.ok ? dR.json().catch(() => []) : [],
+      cfgR.ok ? cfgR.json().catch(() => []) : [],
+      uR.ok ? uR.json().catch(() => []) : [],
+      aR.ok ? aR.json().catch(() => []) : [],
+      rR.ok ? rR.json().catch(() => []) : []
+    ]);
     return ok({
-      success: true, ownerEmail: adminEmail, stats: stats || {}, workers: Array.isArray(workers) ? workers : [],
+      success: true,
+      ownerEmail: adminEmail,
+      stats: stats || {},
+      workers: Array.isArray(workers) ? workers : [],
       distribution: Array.isArray(distArr) && distArr[0] ? distArr[0] : { routing_mode: "user_quota_slot", default_max_users_per_worker: 30, ecosystem_count: 3 },
-      ecosystemModels: { router: CHAT_MODELS_FAST[0], ocrDocs: DOC_MODELS[0], imagePro: "black-forest-labs/flux-3-image-klein", imageStandard: IMAGE_MODELS_STANDARD[0], vision: VISION_MODELS[0], code: CODE_MODELS[0] }
+      appConfig: normalizeAppConfig(Array.isArray(cfgArr) ? cfgArr[0] : null),
+      users: Array.isArray(users) ? users : [],
+      recentActivity: Array.isArray(activity) ? activity : [],
+      reports: Array.isArray(reports) ? reports : [],
+      modelArchitecture: {
+        routerModel: CHAT_MODELS_FAST[0],
+        textAndDocumentModel: DOC_MODELS[0],
+        visionModel: VISION_MODELS[0],
+        imageStandardModel: IMAGE_MODELS_STANDARD[0],
+        imageHighQualityModel: IMAGE_MODELS_PRO[0],
+        speechModel: "@cf/openai/whisper-large-v3-turbo",
+        ecosystemsCount: 3
+      },
+      ecosystemModels: { router: CHAT_MODELS_FAST[0], ocrDocs: DOC_MODELS[0], imagePro: IMAGE_MODELS_PRO[0], imageStandard: IMAGE_MODELS_STANDARD[0], vision: VISION_MODELS[0], code: CODE_MODELS[0] }
     });
   }
   if (path === "/v1/admin/workers" && m === "GET") {
@@ -1377,7 +1547,12 @@ async function handleAdmin(request, url, env, authUser, sbUrl) {
     const b = await request.json().catch(() => ({})), workerUrl = cleanUrl(b.workerUrl);
     if (!/^https?:\/\/.+/i.test(workerUrl)) return bad(400, "Valid workerUrl starting with https:// is required.");
     const ecoId = Math.max(1, Math.min(3, Number(b.ecosystemId || 1) || 1)), maxUsers = Math.max(1, Math.min(10000, Number(b.maxUsers || 30) || 30));
-    return sbJson("/rest/v1/sai_worker_nodes?on_conflict=worker_url", { method: "POST", headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify({ name: String(b.name || `Worker Eco-${ecoId}`).trim().slice(0, 100), worker_url: workerUrl, ecosystem_id: ecoId, max_users: maxUsers, is_active: b.isActive !== false, notes: String(b.notes || "").slice(0, 300), updated_at: new Date().toISOString() }) }, "worker");
+    return sbJson("/rest/v1/sai_worker_nodes?on_conflict=worker_url", { method: "POST", headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify({ name: String(b.name || `Worker Eco-${ecoId}`).trim().slice(0, 100), worker_url: workerUrl, ecosystem_id: ecoId, max_users: maxUsers, is_active: b.isActive !== false, notes: String(b.notes || "").slice(0, 300), updated_at: new Date().toISOString() }) }, "worker", true);
+  }
+  if (path === "/v1/admin/workers/toggle" && m === "POST") {
+    const b = await request.json().catch(() => ({})), id = String(b.workerId || "").trim();
+    if (!id) return bad(400, "workerId is required.");
+    return sbJson(`/rest/v1/sai_worker_nodes?id=eq.${encodeURIComponent(id)}`, { method: "PATCH", headers: { "content-type": "application/json", Prefer: "return=representation" }, body: JSON.stringify({ is_active: Boolean(b.isActive), updated_at: new Date().toISOString() }) }, "worker", true);
   }
   if (path.startsWith("/v1/admin/workers/") && m === "DELETE") {
     const id = decodeURIComponent(path.slice("/v1/admin/workers/".length)).trim();
@@ -1389,8 +1564,12 @@ async function handleAdmin(request, url, env, authUser, sbUrl) {
     const b = await request.json().catch(() => ({})), target = cleanUrl(b.workerUrl);
     if (!/^https?:\/\/.+/i.test(target)) return bad(400, "Invalid workerUrl");
     const started = Date.now();
-    try { const r = await fetch(`${target}/health`); return ok({ success: r.ok, status: r.status, latencyMs: Date.now() - started, health: await r.json().catch(() => null) }); }
-    catch (e) { return ok({ success: false, status: 0, latencyMs: Date.now() - started, error: e?.message || "Health check failed" }); }
+    try {
+      const r = await fetchTimed(`${target}/health`, {}, 6000);
+      return ok({ success: true, online: r.ok, status: r.status, statusCode: r.status, latencyMs: Date.now() - started, health: await r.json().catch(() => null), error: r.ok ? null : `HTTP ${r.status}` });
+    } catch (e) {
+      return ok({ success: true, online: false, status: 0, statusCode: 0, latencyMs: Date.now() - started, error: e?.message || "Health check failed" });
+    }
   }
   if (path === "/v1/admin/users" && m === "GET") {
     const limit = Math.max(1, Math.min(1000, Number(url.searchParams.get("limit") || 200) || 200));
@@ -1402,6 +1581,34 @@ async function handleAdmin(request, url, env, authUser, sbUrl) {
     const r = await sb("/rest/v1/rpc/admin_set_user_ecosystem", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ p_user_id: targetUid, p_ecosystem_id: ecoId }) });
     return r.ok ? ok({ success: true, userId: targetUid, ecosystemId: ecoId }) : bad(r.status, await r.text());
   }
+  if (path === "/v1/admin/users/ban" && m === "POST") {
+    const b = await request.json().catch(() => ({})), targetUid = String(b.userId || "").trim(), reason = String(b.reason || "").trim().slice(0, 300);
+    if (!targetUid) return bad(400, "userId is required");
+    if (targetUid === authUser.id) return bad(400, "لا يمكن حظر حساب المالك.");
+    const nowIso = new Date().toISOString();
+    const [authR, dbR] = await Promise.all([
+      sb(`/auth/v1/admin/users/${encodeURIComponent(targetUid)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ban_duration: "876000h" }) }),
+      sb("/rest/v1/sai_banned_users?on_conflict=user_id", { method: "POST", headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ user_id: targetUid, email: String(b.email || "").slice(0, 200), reason, banned_by: authUser.email, is_banned: true, banned_at: nowIso, updated_at: nowIso }) })
+    ]);
+    if (!authR.ok && !dbR.ok) return bad(authR.status || 500, await authR.text());
+    return ok({ success: true, userId: targetUid, banned: true });
+  }
+  if (path === "/v1/admin/users/unban" && m === "POST") {
+    const b = await request.json().catch(() => ({})), targetUid = String(b.userId || "").trim();
+    if (!targetUid) return bad(400, "userId is required");
+    const nowIso = new Date().toISOString();
+    const [authR, dbR] = await Promise.all([
+      sb(`/auth/v1/admin/users/${encodeURIComponent(targetUid)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ ban_duration: "none" }) }),
+      sb(`/rest/v1/sai_banned_users?user_id=eq.${encodeURIComponent(targetUid)}`, { method: "PATCH", headers: { "content-type": "application/json", Prefer: "return=minimal" }, body: JSON.stringify({ is_banned: false, updated_at: nowIso }) })
+    ]);
+    if (!authR.ok && !dbR.ok) return bad(authR.status || 500, await authR.text());
+    return ok({ success: true, userId: targetUid, banned: false });
+  }
+  if (m === "GET" && /^\/v1\/admin\/users\/[^/]+\/conversations$/.test(path)) {
+    const targetUid = decodeURIComponent(path.split("/")[4] || "").trim();
+    if (!targetUid) return bad(400, "userId is required");
+    return sbJson("/rest/v1/rpc/admin_get_user_conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ p_user_id: targetUid, p_limit: 25 }) }, "conversations");
+  }
   if (path.startsWith("/v1/admin/users/") && m === "DELETE") {
     const targetUid = decodeURIComponent(path.slice("/v1/admin/users/".length)).trim();
     if (!targetUid) return bad(400, "userId is required");
@@ -1411,7 +1618,17 @@ async function handleAdmin(request, url, env, authUser, sbUrl) {
   }
   if (path === "/v1/admin/distribution" && m === "POST") {
     const b = await request.json().catch(() => ({})), routingMode = ["user_quota_slot", "round_robin", "failover_only"].includes(String(b.routingMode)) ? String(b.routingMode) : "user_quota_slot";
-    return sbJson("/rest/v1/sai_distribution_config?on_conflict=id", { method: "POST", headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify({ id: 1, routing_mode: routingMode, default_max_users_per_worker: Math.max(1, Math.min(10000, Number(b.defaultMaxUsersPerWorker || 30) || 30)), ecosystem_count: Math.max(1, Math.min(3, Number(b.ecosystemCount || 3) || 3)), updated_at: new Date().toISOString() }) }, "distribution");
+    return sbJson("/rest/v1/sai_distribution_config?on_conflict=id", { method: "POST", headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify({ id: 1, routing_mode: routingMode, default_max_users_per_worker: Math.max(1, Math.min(10000, Number(b.defaultMaxUsersPerWorker || 30) || 30)), ecosystem_count: Math.max(1, Math.min(3, Number(b.ecosystemCount || 3) || 3)), updated_at: new Date().toISOString() }) }, "distribution", true);
+  }
+  if (path === "/v1/admin/app-config" && m === "POST") {
+    const b = await request.json().catch(() => ({})), cfg = normalizeAppConfig(b);
+    return sbJson("/rest/v1/sai_app_config?on_conflict=id", { method: "POST", headers: { "content-type": "application/json", Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify({ id: 1, ...cfg, maintenance_message: cfg.maintenance_message.slice(0, 300), global_notice: cfg.global_notice.slice(0, 400), updated_at: new Date().toISOString() }) }, "appConfig", true);
+  }
+  if (path === "/v1/admin/reports/resolve" && m === "POST") {
+    const b = await request.json().catch(() => ({})), reportId = String(b.reportId || "").trim();
+    if (!reportId) return bad(400, "reportId is required");
+    const status = ["open", "resolved", "dismissed"].includes(String(b.status)) ? String(b.status) : "resolved";
+    return sbJson(`/rest/v1/sai_content_reports?id=eq.${encodeURIComponent(reportId)}`, { method: "PATCH", headers: { "content-type": "application/json", Prefer: "return=representation" }, body: JSON.stringify({ status, resolved_by: authUser.email, resolved_at: new Date().toISOString() }) }, "report", true);
   }
   return bad(404, "Admin route not found");
 }

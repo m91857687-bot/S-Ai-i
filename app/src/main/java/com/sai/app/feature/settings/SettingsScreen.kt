@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -88,6 +89,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sai.app.BuildConfig
 import com.sai.app.R
@@ -95,6 +97,7 @@ import com.sai.app.core.ui.ElectricBluePalette
 import com.sai.app.core.ui.LegalDocumentDialog
 import com.sai.app.core.ui.LegalDocumentType
 import com.sai.app.core.ui.interactivePressScale
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -123,6 +126,13 @@ fun SettingsScreen(
     var isDeletingAccount by remember { mutableStateOf(false) }
     var deleteAccountError by remember { mutableStateOf<String?>(null) }
     var activeLegalDoc by remember { mutableStateOf<LegalDocumentType?>(null) }
+
+    LaunchedEffect(clearedFeedback) {
+        if (clearedFeedback) {
+            delay(2500)
+            clearedFeedback = false
+        }
+    }
 
     LaunchedEffect(Unit) {
         isPersonalizationLoading = true
@@ -175,6 +185,9 @@ fun SettingsScreen(
             )
         }
 
+        val activePrimary = ElectricBluePalette.adaptivePrimary()
+        val activeAccent = ElectricBluePalette.adaptiveAccent()
+
         if (!userEmail.isNullOrBlank() || !userDisplayName.isNullOrBlank()) {
             SettingsGroupSection(title = stringResource(R.string.settings_section_account)) {
                 Row(
@@ -182,14 +195,30 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Surface(shape = CircleShape, color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.16f), modifier = Modifier.size(42.dp)) {
+                    Surface(shape = CircleShape, color = activePrimary.copy(alpha = 0.16f), modifier = Modifier.size(42.dp)) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Person, contentDescription = null, tint = ElectricBluePalette.ElectricBlue)
+                            Icon(Icons.Default.Person, contentDescription = null, tint = activePrimary)
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        userDisplayName?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold) }
-                        userEmail?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        userDisplayName?.takeIf { it.isNotBlank() }?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        userEmail?.takeIf { it.isNotBlank() }?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -209,16 +238,18 @@ fun SettingsScreen(
                     Text(stringResource(R.string.settings_model_primary), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(stringResource(R.string.settings_model_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Surface(shape = RoundedCornerShape(50), color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.14f), border = BorderStroke(1.dp, ElectricBluePalette.CyanGlow.copy(alpha = 0.55f))) {
-                    Text(stringResource(R.string.settings_model_status), style = MaterialTheme.typography.labelSmall, color = ElectricBluePalette.CyanGlow, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                Surface(shape = RoundedCornerShape(50), color = activePrimary.copy(alpha = 0.14f), border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.55f))) {
+                    Text(stringResource(R.string.settings_model_status), style = MaterialTheme.typography.labelSmall, color = activeAccent, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
                 }
             }
         }
 
         SettingsGroupSection(title = stringResource(R.string.settings_personalization)) {
-            PersonalizationRow(Icons.Default.Bookmark, stringResource(R.string.settings_memory), stringResource(R.string.settings_memory_desc), onClick = { showMemoryDialog = true }, tag = "settings_memory")
+            val memoryBadge = personalization?.memories?.size?.takeIf { it > 0 }?.toString()
+            val instructionsBadge = if (personalization?.customInstructions?.isNotBlank() == true) stringResource(R.string.settings_model_status) else null
+            PersonalizationRow(Icons.Default.Bookmark, stringResource(R.string.settings_memory), stringResource(R.string.settings_memory_desc), onClick = { showMemoryDialog = true }, tag = "settings_memory", badgeText = memoryBadge)
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-            PersonalizationRow(Icons.Default.EditNote, stringResource(R.string.settings_custom_instructions), stringResource(R.string.settings_custom_instructions_desc), onClick = { showInstructionsDialog = true }, tag = "settings_custom_instructions")
+            PersonalizationRow(Icons.Default.EditNote, stringResource(R.string.settings_custom_instructions), stringResource(R.string.settings_custom_instructions_desc), onClick = { showInstructionsDialog = true }, tag = "settings_custom_instructions", badgeText = instructionsBadge)
             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             PersonalizationRow(Icons.Default.PersonOutline, stringResource(R.string.settings_about_me), stringResource(R.string.settings_about_me_desc), onClick = { showAboutMeDialog = true }, tag = "settings_about_me")
             AnimatedVisibility(visible = personalizationError != null) {
@@ -282,7 +313,7 @@ fun SettingsScreen(
                         Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Column {
                             Text(stringResource(R.string.settings_clear_chat), style = MaterialTheme.typography.bodyLarge)
-                            if (clearedFeedback) Text(stringResource(R.string.settings_clear_chat_done), style = MaterialTheme.typography.labelSmall, color = ElectricBluePalette.ElectricBlue)
+                            if (clearedFeedback) Text(stringResource(R.string.settings_clear_chat_done), style = MaterialTheme.typography.labelSmall, color = activePrimary)
                         }
                     }
                     TextButton(
@@ -314,7 +345,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.PrivacyTip, contentDescription = null, tint = ElectricBluePalette.ElectricBlue, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Default.PrivacyTip, contentDescription = null, tint = activePrimary, modifier = Modifier.size(22.dp))
                     Text(stringResource(R.string.settings_privacy_policy), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -336,7 +367,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Default.Description, contentDescription = null, tint = ElectricBluePalette.ElectricBlue, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Default.Description, contentDescription = null, tint = activePrimary, modifier = Modifier.size(22.dp))
                     Text(stringResource(R.string.settings_terms_of_service), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -421,13 +452,18 @@ fun SettingsScreen(
                         clearedFeedback = true
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("confirm_clear_chat_button")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("confirm_clear_chat_button")
                 ) {
                     Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearChatConfirm = false }) {
+                TextButton(
+                    onClick = { showClearChatConfirm = false },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },
@@ -456,13 +492,18 @@ fun SettingsScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("confirm_delete_account_button")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("confirm_delete_account_button")
                 ) {
                     Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteAccountConfirm = false }) {
+                TextButton(
+                    onClick = { showDeleteAccountConfirm = false },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },
@@ -476,8 +517,10 @@ fun SettingsScreen(
             onDismiss = { showMemoryDialog = false },
             onRefresh = {
                 runCatching { personalizationClient.get() }
-                    .onSuccess { personalization = it }
-                    .getOrNull()
+                    .onSuccess {
+                        personalization = it
+                        personalizationError = null
+                    }
             },
             onSave = { text ->
                 runCatching { personalizationClient.saveMemory(text) }
@@ -522,10 +565,13 @@ private fun PersonalizationRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
-    tag: String
+    tag: String,
+    badgeText: String? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
+    val activePrimary = ElectricBluePalette.adaptivePrimary()
+    val activeAccent = ElectricBluePalette.adaptiveAccent()
     Surface(
         onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -546,10 +592,24 @@ private fun PersonalizationRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = ElectricBluePalette.ElectricBlue, modifier = Modifier.size(22.dp))
+            Icon(icon, contentDescription = null, tint = activePrimary, modifier = Modifier.size(22.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!badgeText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = activePrimary.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = activeAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -564,7 +624,7 @@ private fun PersonalizationRow(
 private fun MemoryDialog(
     snapshot: PersonalizationSnapshot?,
     onDismiss: () -> Unit,
-    onRefresh: suspend () -> PersonalizationSnapshot?,
+    onRefresh: suspend () -> Result<PersonalizationSnapshot>,
     onSave: suspend (String) -> Result<PersonalizationSnapshot>,
     onDelete: suspend (String) -> Result<PersonalizationSnapshot>
 ) {
@@ -597,7 +657,7 @@ private fun MemoryDialog(
                 if (snapshot?.memories.isNullOrEmpty()) {
                     Text(stringResource(R.string.settings_memory_empty), style = MaterialTheme.typography.bodyMedium)
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth().height(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(snapshot?.memories.orEmpty(), key = { it.id }) { memory ->
                             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f), modifier = Modifier.fillMaxWidth()) {
                                 Row(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -662,7 +722,7 @@ private fun MemoryDialog(
                         scope.launch {
                             isBusy = true
                             actionError = null
-                            onRefresh()
+                            onRefresh().onFailure { actionError = it.message }
                             isBusy = false
                         }
                     },
@@ -808,13 +868,14 @@ private fun SettingsGroupSection(title: String, content: @Composable ColumnScope
 @Composable
 private fun SettingsOptionRow(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, tag: String) {
     val haptic = LocalHapticFeedback.current
+    val activePrimary = ElectricBluePalette.adaptivePrimary()
     val rowBg by animateColorAsState(
-        targetValue = if (selected) ElectricBluePalette.ElectricBlue.copy(alpha = 0.08f) else Color.Transparent,
+        targetValue = if (selected) activePrimary.copy(alpha = 0.08f) else Color.Transparent,
         animationSpec = tween(180),
         label = "option_row_bg"
     )
     val iconTint by animateColorAsState(
-        targetValue = if (selected) ElectricBluePalette.ElectricBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = if (selected) activePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
         animationSpec = tween(180),
         label = "option_icon_tint"
     )
@@ -840,6 +901,6 @@ private fun SettingsOptionRow(icon: ImageVector, label: String, selected: Boolea
             Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
             Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
         }
-        RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = ElectricBluePalette.ElectricBlue))
+        RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = activePrimary))
     }
 }

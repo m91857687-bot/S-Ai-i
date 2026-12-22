@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -183,6 +184,18 @@ fun LoginScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.35f)
+                                    )
+                                )
+                            )
+                    )
                 }
 
                 Column(
@@ -281,6 +294,7 @@ fun LoginScreen(
                 resolvedError?.let { error ->
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -323,7 +337,9 @@ fun LoginScreen(
                     ) {
                         TextButton(
                             onClick = { activeLegalDoc = LegalDocumentType.PRIVACY_POLICY },
-                            modifier = Modifier.testTag("login_privacy_policy_link")
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("login_privacy_policy_link")
                         ) {
                             Text(
                                 text = stringResource(R.string.privacy_policy),
@@ -341,7 +357,9 @@ fun LoginScreen(
                         )
                         TextButton(
                             onClick = { activeLegalDoc = LegalDocumentType.TERMS_OF_SERVICE },
-                            modifier = Modifier.testTag("login_terms_link")
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("login_terms_link")
                         ) {
                             Text(
                                 text = stringResource(R.string.terms_of_service),

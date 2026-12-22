@@ -115,6 +115,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.PlatformTextStyle
@@ -146,31 +147,66 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-private val SAITypography = Typography().run {
+private val PlusJakartaFontFamily = FontFamily(
+    Font(R.font.plus_jakarta_sans, FontWeight.Normal)
+)
+
+private val CairoFontFamily = FontFamily(
+    Font(R.font.cairo, FontWeight.Normal)
+)
+
+private fun saiTypography(fontFamily: FontFamily): Typography = Typography().run {
     copy(
+        displaySmall = displaySmall.copy(
+            fontFamily = fontFamily,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
+        headlineSmall = headlineSmall.copy(
+            fontFamily = fontFamily,
+            lineHeight = 32.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
         bodyLarge = bodyLarge.copy(
-            fontFamily = FontFamily.SansSerif,
+            fontFamily = fontFamily,
             fontSize = 16.sp,
             lineHeight = 25.sp,
             platformStyle = PlatformTextStyle(includeFontPadding = false)
         ),
         bodyMedium = bodyMedium.copy(
-            fontFamily = FontFamily.SansSerif,
+            fontFamily = fontFamily,
             fontSize = 15.sp,
             lineHeight = 23.sp,
             platformStyle = PlatformTextStyle(includeFontPadding = false)
         ),
         bodySmall = bodySmall.copy(
-            fontFamily = FontFamily.SansSerif,
+            fontFamily = fontFamily,
             lineHeight = 20.sp,
             platformStyle = PlatformTextStyle(includeFontPadding = false)
         ),
-        titleLarge = titleLarge.copy(fontFamily = FontFamily.SansSerif),
-        titleMedium = titleMedium.copy(fontFamily = FontFamily.SansSerif),
-        titleSmall = titleSmall.copy(fontFamily = FontFamily.SansSerif),
-        labelLarge = labelLarge.copy(fontFamily = FontFamily.SansSerif),
-        labelMedium = labelMedium.copy(fontFamily = FontFamily.SansSerif),
-        labelSmall = labelSmall.copy(fontFamily = FontFamily.SansSerif)
+        titleLarge = titleLarge.copy(
+            fontFamily = fontFamily,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
+        titleMedium = titleMedium.copy(
+            fontFamily = fontFamily,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
+        titleSmall = titleSmall.copy(
+            fontFamily = fontFamily,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
+        labelLarge = labelLarge.copy(
+            fontFamily = fontFamily,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
+        labelMedium = labelMedium.copy(
+            fontFamily = fontFamily,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        ),
+        labelSmall = labelSmall.copy(
+            fontFamily = fontFamily,
+            platformStyle = PlatformTextStyle(includeFontPadding = false)
+        )
     )
 }
 
@@ -179,27 +215,47 @@ private val SAIDarkColorScheme = darkColorScheme(
     onPrimary = Color(0xFFFFFFFF),
     primaryContainer = Color(0xFF0E2747),
     onPrimaryContainer = Color(0xFFE6F4FF),
-    background = Color(0xFF0B0E14),
+    secondary = Color(0xFF00D1FF),
+    onSecondary = Color(0xFF00202C),
+    background = Color(0xFF090D14),
     onBackground = Color(0xFFF3F6FB),
-    surface = Color(0xFF141821),
+    surface = Color(0xFF131924),
     onSurface = Color(0xFFF3F6FB),
-    surfaceVariant = Color(0xFF1C2230),
-    onSurfaceVariant = Color(0xFF9BA7BC),
-    outlineVariant = Color(0xFF283244)
+    surfaceVariant = Color(0xFF1B2332),
+    onSurfaceVariant = Color(0xFFA0AEC2),
+    surfaceContainerLow = Color(0xFF0F141E),
+    surfaceContainer = Color(0xFF151C28),
+    surfaceContainerHigh = Color(0xFF1D2535),
+    outline = Color(0xFF334155),
+    outlineVariant = Color(0xFF283244),
+    error = Color(0xFFFF6B72),
+    onError = Color(0xFF3D0009),
+    errorContainer = Color(0xFF4F1219),
+    onErrorContainer = Color(0xFFFFDADF)
 )
 
 private val SAILightColorScheme = lightColorScheme(
-    primary = Color(0xFF0077E6),
+    primary = Color(0xFF006BE6),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE0F1FF),
-    onPrimaryContainer = Color(0xFF082447),
-    background = Color(0xFFF7F9FC),
+    primaryContainer = Color(0xFFDCEDFF),
+    onPrimaryContainer = Color(0xFF062144),
+    secondary = Color(0xFF0077C2),
+    onSecondary = Color(0xFFFFFFFF),
+    background = Color(0xFFF5F8FC),
     onBackground = Color(0xFF0F172A),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFEEF2F8),
+    surfaceVariant = Color(0xFFEAF0F7),
     onSurfaceVariant = Color(0xFF475569),
-    outlineVariant = Color(0xFFCBD5E1)
+    surfaceContainerLow = Color(0xFFF8FAFD),
+    surfaceContainer = Color(0xFFF1F5FA),
+    surfaceContainerHigh = Color(0xFFE8EEF6),
+    outline = Color(0xFF94A3B8),
+    outlineVariant = Color(0xFFCBD5E1),
+    error = Color(0xFFD32F2F),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFE5E7),
+    onErrorContainer = Color(0xFF5F0A10)
 )
 
 class MainActivity : ComponentActivity() {
@@ -234,7 +290,7 @@ class MainActivity : ComponentActivity() {
                                     java.io.File(applicationContext.cacheDir, "shared_media").deleteRecursively()
                                     java.io.File(applicationContext.filesDir, "ai_content_reports.log").delete()
                                 }
-                                settingsStore.setTheme("dark")
+                                settingsStore.setTheme("system")
                                 settingsStore.setLanguage("system")
                             },
                             onResult = onResult
@@ -333,6 +389,14 @@ fun SAITheme(
         else -> LocalLayoutDirection.current
     }
 
+    val effectiveLang = when (languageMode) {
+        "ar", "en", "es", "zh", "pt" -> languageMode
+        else -> Locale.getDefault().language.lowercase()
+    }
+    val typography = remember(effectiveLang) {
+        saiTypography(if (effectiveLang == "ar") CairoFontFamily else PlusJakartaFontFamily)
+    }
+
     CompositionLocalProvider(
         LocalConfiguration provides localizedContext.resources.configuration,
         LocalResources provides localizedContext.resources,
@@ -340,7 +404,7 @@ fun SAITheme(
     ) {
         MaterialTheme(
             colorScheme = if (useDark) SAIDarkColorScheme else SAILightColorScheme,
-            typography = SAITypography,
+            typography = typography,
             content = content
         )
     }
@@ -639,7 +703,7 @@ private fun SAIAuthenticatedApp(
                                                 modifier = Modifier
                                                     .size(8.dp)
                                                     .clip(CircleShape)
-                                                    .background(ElectricBluePalette.CyanGlow)
+                                                    .background(ElectricBluePalette.adaptiveAccent())
                                             )
                                             Text(
                                                 text = stringResource(R.string.chat_model_badge),
@@ -764,13 +828,18 @@ private fun SAIDrawerContent(
                         onDeleteConversation(targetId)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.testTag("confirm_delete_chat_button")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("confirm_delete_chat_button")
                 ) {
                     Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteConversationId = null }) {
+                TextButton(
+                    onClick = { pendingDeleteConversationId = null },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },
@@ -880,7 +949,7 @@ private fun SAIDrawerContent(
                                 if (searchQuery.isNotEmpty()) {
                                     IconButton(
                                         onClick = { searchQuery = "" },
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.minimumInteractiveComponentSize()
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Close,

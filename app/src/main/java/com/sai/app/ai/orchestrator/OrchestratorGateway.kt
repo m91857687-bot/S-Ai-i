@@ -42,12 +42,28 @@ data class HealthCheckResponse(
     val developer: String? = null
 )
 
+@kotlinx.serialization.Serializable
+data class ReportSubmissionRequest(
+    val conversationId: String? = null,
+    val messageId: Long,
+    val reason: String,
+    val details: String = "",
+    val messageExcerpt: String? = null
+)
+
 interface OrchestratorGateway {
     fun isConfigured(): Boolean
     suspend fun checkHealth(): HealthCheckResponse = HealthCheckResponse(success = false)
     suspend fun checkWorkerHealth(baseUrl: String): HealthCheckResponse = checkHealth()
     suspend fun orchestrate(request: OrchestrateRequest): OrchestrateResponse
     suspend fun downloadArtifact(url: String): ByteArray
+    suspend fun submitReport(
+        conversationId: String?,
+        messageId: Long,
+        reason: String,
+        details: String,
+        messageExcerpt: String? = null
+    ): Boolean = false
 }
 
 class CloudflareOrchestratorClient(
@@ -171,10 +187,11 @@ class CloudflareOrchestratorClient(
 
                 if (response.status.value == 403) {
                     val serverErr = parsed?.error?.trim().orEmpty()
-                    val message = if (serverErr.isEmpty() || serverErr.equals("Forbidden", ignoreCase = true)) {
-                        "رفض خادم S AI الطلب (403 Forbidden). تحقق من إعدادات الخادم."
-                    } else {
-                        "رفض الخادم الطلب (403: $serverErr)."
+                    val message = when {
+                        serverErr.isEmpty() || serverErr.equals("Forbidden", ignoreCase = true) ->
+                            "رفض خادم S AI الطلب (403 Forbidden). تحقق من إعدادات الخادم."
+                        serverErr.any { it in '\u0600'..'\u06FF' } -> serverErr
+                        else -> "رفض الخادم الطلب (403: $serverErr)."
                     }
                     throw OrchestratorException(message)
                 }
@@ -307,6 +324,38 @@ class CloudflareOrchestratorClient(
         }
     }
 
+    override suspend fun submitReport(
+        conversationId: String?,
+        messageId: Long,
+        reason: String,
+        details: String,
+        messageExcerpt: String?
+    ): Boolean {
+        val target = resolveTargetBaseUrls().firstOrNull() ?: return false
+        val endpoint = resolveReportsUrl(target)
+        if (endpoint.isEmpty()) return false
+        val token = tokenProvider.getAccessToken(forceRefresh = false)
+            ?.takeIf { SafeAuthDiagnostics.isUsableBearerToken(it) }
+            ?: return false
+        return try {
+            val payload = json.encodeToString(
+                ReportSubmissionRequest.serializer(),
+                ReportSubmissionRequest(
+                    conversationId = conversationId,
+                    messageId = messageId,
+                    reason = reason.trim(),
+                    details = details.trim(),
+                    messageExcerpt = messageExcerpt?.take(600)
+                )
+            )
+            postJson(endpoint, payload, token).status.isSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private suspend fun postJson(url: String, body: String, token: String?): HttpResponse {
         return client.post(url) {
             contentType(ContentType.Application.Json)
@@ -329,6 +378,13 @@ class CloudflareOrchestratorClient(
             if (clean.isEmpty()) return ""
             val base = clean.removeSuffix("/v1/orchestrate").trimEnd('/')
             return if (base.endsWith("/health")) base else "$base/health"
+        }
+
+        fun resolveReportsUrl(endpointOrBaseUrl: String): String {
+            val clean = endpointOrBaseUrl.trim().trimEnd('/')
+            if (clean.isEmpty()) return ""
+            val base = clean.removeSuffix("/v1/orchestrate").trimEnd('/')
+            return if (base.endsWith("/v1/reports")) base else "$base/v1/reports"
         }
     }
 }

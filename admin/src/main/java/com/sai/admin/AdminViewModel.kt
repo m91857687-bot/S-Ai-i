@@ -22,11 +22,20 @@ data class AdminUiState(
     val stats: AdminStatsDto = AdminStatsDto(),
     val workers: List<AdminWorkerDto> = emptyList(),
     val users: List<AdminUserDto> = emptyList(),
+    val recentActivity: List<AdminActivityDto> = emptyList(),
+    val reports: List<AdminReportDto> = emptyList(),
+    val appConfig: AdminAppConfigDto = AdminAppConfigDto(),
+    val activityFilter: String = "all",
+    val userFilter: String = "all",
     val userSearchQuery: String = "",
     val distribution: AdminDistributionDto = AdminDistributionDto(),
     val modelArchitecture: AdminModelArchitectureDto = AdminModelArchitectureDto(),
     val workerProbes: Map<String, WorkerProbeState> = emptyMap(),
-    val testingWorkerUrls: Set<String> = emptySet()
+    val testingWorkerUrls: Set<String> = emptySet(),
+    val inspectedUser: AdminUserDto? = null,
+    val inspectedConversations: List<AdminUserConversationDto> = emptyList(),
+    val isLoadingConversations: Boolean = false,
+    val conversationsError: String? = null
 )
 
 class AdminViewModel(
@@ -72,11 +81,19 @@ class AdminViewModel(
     }
 
     fun selectTab(index: Int) {
-        _uiState.update { it.copy(selectedTab = index.coerceIn(0, 2)) }
+        _uiState.update { it.copy(selectedTab = index.coerceIn(0, 3)) }
     }
 
     fun updateUserSearch(query: String) {
         _uiState.update { it.copy(userSearchQuery = query) }
+    }
+
+    fun setUserFilter(filter: String) {
+        _uiState.update { it.copy(userFilter = filter) }
+    }
+
+    fun setActivityFilter(filter: String) {
+        _uiState.update { it.copy(activityFilter = filter) }
     }
 
     fun clearFeedback() {
@@ -124,7 +141,12 @@ class AdminViewModel(
                     stats = AdminStatsDto(),
                     workers = emptyList(),
                     users = emptyList(),
+                    recentActivity = emptyList(),
+                    reports = emptyList(),
+                    appConfig = AdminAppConfigDto(),
                     workerProbes = emptyMap(),
+                    inspectedUser = null,
+                    inspectedConversations = emptyList(),
                     errorMessage = null,
                     statusBanner = null
                 )
@@ -148,6 +170,9 @@ class AdminViewModel(
                         stats = overview.stats,
                         workers = overview.workers,
                         users = overview.users,
+                        recentActivity = overview.recentActivity,
+                        reports = overview.reports,
+                        appConfig = overview.appConfig,
                         distribution = overview.distribution ?: state.distribution,
                         modelArchitecture = overview.modelArchitecture
                     )
@@ -160,6 +185,29 @@ class AdminViewModel(
                         isLoading = false,
                         errorMessage = t.message ?: "تعذر تحميل بيانات لوحة التحكم."
                     )
+                }
+            }
+        }
+    }
+
+    fun updateAppConfig(config: AdminAppConfigDto) {
+        val base = _uiState.value.gatewayUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMutating = true, errorMessage = null, statusBanner = null) }
+            try {
+                val saved = effectiveApi.updateAppConfig(base, config)
+                _uiState.update {
+                    it.copy(
+                        isMutating = false,
+                        appConfig = saved,
+                        statusBanner = "تم تطبيق إعدادات التحكم المباشر بالتطبيق."
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(isMutating = false, errorMessage = t.message ?: "تعذر تحديث إعدادات التطبيق.")
                 }
             }
         }
@@ -216,6 +264,34 @@ class AdminViewModel(
         }
     }
 
+    fun toggleWorkerActive(workerId: String, isActive: Boolean) {
+        if (workerId.isBlank()) return
+        val base = _uiState.value.gatewayUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMutating = true, errorMessage = null, statusBanner = null) }
+            try {
+                val updated = effectiveApi.toggleWorkerActive(base, workerId, isActive)
+                _uiState.update { state ->
+                    val updatedList = state.workers.map { w ->
+                        if (w.id == workerId) updated ?: w.copy(isActive = isActive) else w
+                    }
+                    state.copy(
+                        isMutating = false,
+                        workers = updatedList,
+                        stats = state.stats.copy(activeWorkersCount = updatedList.count { it.isActive }),
+                        statusBanner = if (isActive) "تم تفعيل الووركر." else "تم إيقاف الووركر مؤقتًا."
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(isMutating = false, errorMessage = t.message ?: "تعذر تغيير حالة الووركر.")
+                }
+            }
+        }
+    }
+
     fun testWorkerHealth(workerUrl: String) {
         val base = _uiState.value.gatewayUrl
         viewModelScope.launch {
@@ -244,6 +320,14 @@ class AdminViewModel(
                         testingWorkerUrls = it.testingWorkerUrls - workerUrl
                     )
                 }
+            }
+        }
+    }
+
+    fun testAllWorkers() {
+        _uiState.value.workers.forEach { worker ->
+            if (worker.workerUrl.isNotBlank()) {
+                testWorkerHealth(worker.workerUrl)
             }
         }
     }
@@ -333,6 +417,130 @@ class AdminViewModel(
         }
     }
 
+    fun banUser(user: AdminUserDto, reason: String) {
+        val base = _uiState.value.gatewayUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMutating = true, errorMessage = null, statusBanner = null) }
+            try {
+                effectiveApi.banUser(base, user.id, user.email.orEmpty(), reason.trim())
+                _uiState.update { state ->
+                    val updatedUsers = state.users.map { u ->
+                        if (u.id == user.id) u.copy(isBanned = true, banReason = reason.trim()) else u
+                    }
+                    state.copy(
+                        isMutating = false,
+                        users = updatedUsers,
+                        stats = state.stats.copy(bannedUsersCount = updatedUsers.count { it.isBanned }),
+                        statusBanner = "تم حظر ${user.email ?: user.id} ومنعه من استخدام التطبيق فورًا."
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(isMutating = false, errorMessage = t.message ?: "تعذر حظر المستخدم.")
+                }
+            }
+        }
+    }
+
+    fun unbanUser(userId: String) {
+        val base = _uiState.value.gatewayUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMutating = true, errorMessage = null, statusBanner = null) }
+            try {
+                effectiveApi.unbanUser(base, userId)
+                _uiState.update { state ->
+                    val updatedUsers = state.users.map { u ->
+                        if (u.id == userId) u.copy(isBanned = false, banReason = "", bannedAt = null) else u
+                    }
+                    state.copy(
+                        isMutating = false,
+                        users = updatedUsers,
+                        stats = state.stats.copy(bannedUsersCount = updatedUsers.count { it.isBanned }),
+                        statusBanner = "تم فك الحظر عن المستخدم."
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(isMutating = false, errorMessage = t.message ?: "تعذر فك الحظر عن المستخدم.")
+                }
+            }
+        }
+    }
+
+    fun inspectUserConversations(user: AdminUserDto) {
+        val base = _uiState.value.gatewayUrl
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    inspectedUser = user,
+                    inspectedConversations = emptyList(),
+                    isLoadingConversations = true,
+                    conversationsError = null
+                )
+            }
+            try {
+                val list = effectiveApi.fetchUserConversations(base, user.id)
+                _uiState.update {
+                    it.copy(
+                        isLoadingConversations = false,
+                        inspectedConversations = list
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingConversations = false,
+                        conversationsError = t.message ?: "تعذر تحميل محادثات المستخدم."
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissUserInspection() {
+        _uiState.update {
+            it.copy(
+                inspectedUser = null,
+                inspectedConversations = emptyList(),
+                isLoadingConversations = false,
+                conversationsError = null
+            )
+        }
+    }
+
+    fun resolveReport(reportId: String, status: String) {
+        val base = _uiState.value.gatewayUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMutating = true, errorMessage = null, statusBanner = null) }
+            try {
+                val updated = effectiveApi.resolveReport(base, reportId, status)
+                _uiState.update { state ->
+                    val list = state.reports.map { r ->
+                        if (r.id == reportId) updated ?: r.copy(status = status) else r
+                    }
+                    state.copy(
+                        isMutating = false,
+                        reports = list,
+                        stats = state.stats.copy(openReportsCount = list.count { it.status == "open" }),
+                        statusBanner = if (status == "resolved") "تمت معالجة البلاغ." else "تم تجاهل البلاغ."
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                _uiState.update {
+                    it.copy(isMutating = false, errorMessage = t.message ?: "تعذر تحديث حالة البلاغ.")
+                }
+            }
+        }
+    }
+
     fun deleteUserAccount(userId: String) {
         val base = _uiState.value.gatewayUrl
         viewModelScope.launch {
@@ -358,4 +566,3 @@ class AdminViewModel(
         }
     }
 }
-

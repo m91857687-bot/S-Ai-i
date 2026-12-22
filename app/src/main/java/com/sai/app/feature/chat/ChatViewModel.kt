@@ -169,6 +169,7 @@ class ChatViewModel(
     )
 
     init {
+        val initialConversationId = _uiState.value.activeConversationId
         viewModelScope.launch {
             val savedId = store.activeConversationId.catch { emit(null) }.first()
             val saved = store.messages.catch { emit(emptyList()) }.first()
@@ -178,7 +179,7 @@ class ChatViewModel(
                 activeContextSnapshot = activeSaved?.contextSnapshot
             }
 
-            if (_uiState.value.messages.isEmpty()) {
+            if (_uiState.value.messages.isEmpty() && _uiState.value.activeConversationId == initialConversationId) {
                 if (saved.isNotEmpty()) {
                     _messages.value = saved
                 }
@@ -225,7 +226,7 @@ class ChatViewModel(
             }
 
         if (newItems.isEmpty()) return
-        _uiState.update { it.copy(attachments = it.attachments + newItems, errorMessage = null) }
+        _uiState.update { it.copy(attachments = it.attachments + newItems, errorMessage = null, errorMessageResId = null) }
         newItems.forEach { prepareImageAttachment(it.id, it.uri) }
     }
 
@@ -252,7 +253,7 @@ class ChatViewModel(
             }
 
         if (newItems.isEmpty()) return
-        _uiState.update { it.copy(attachments = it.attachments + newItems, errorMessage = null) }
+        _uiState.update { it.copy(attachments = it.attachments + newItems, errorMessage = null, errorMessageResId = null) }
         newItems.forEach { prepareDocumentAttachment(it.id, it.uri) }
     }
 
@@ -414,7 +415,8 @@ class ChatViewModel(
                     parentAttachmentId = parentAttachmentId,
                     label = label
                 ),
-                errorMessage = null
+                errorMessage = null,
+                errorMessageResId = null
             )
         }
     }
@@ -432,7 +434,8 @@ class ChatViewModel(
                 it.copy(
                     voiceStage = VoiceRecordingStage.RECORDING,
                     voiceElapsedSeconds = 0,
-                    errorMessage = null
+                    errorMessage = null,
+                    errorMessageResId = null
                 )
             }
             voiceTimerJob = viewModelScope.launch {
@@ -774,11 +777,23 @@ class ChatViewModel(
     }
 
     fun reportAiMessage(messageId: Long, reason: String, details: String) {
+        val snapshot = _uiState.value
+        val messageExcerpt = snapshot.messages.firstOrNull { it.id == messageId }?.text?.take(600)
+        val conversationId = snapshot.activeConversationId
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val reportsFile = File(getApplication<Application>().filesDir, "ai_content_reports.log")
                 val safeLine = "${System.currentTimeMillis()}|msg=$messageId|reason=${reason.replace('\n', ' ')}|details=${details.replace('\n', ' ').take(200)}\n"
                 reportsFile.appendText(safeLine)
+            }
+            runCatching {
+                orchestratorGateway.submitReport(
+                    conversationId = conversationId,
+                    messageId = messageId,
+                    reason = reason,
+                    details = details,
+                    messageExcerpt = messageExcerpt
+                )
             }
         }
     }
@@ -1093,7 +1108,9 @@ class ChatViewModel(
                 activeReferenceImage = null,
                 isGenerating = false,
                 generationStatusLabel = null,
+                generationStatusResId = null,
                 errorMessage = null,
+                errorMessageResId = null,
                 canRetry = false
             )
         }
@@ -1116,7 +1133,9 @@ class ChatViewModel(
                 activeReferenceImage = null,
                 isGenerating = false,
                 generationStatusLabel = null,
+                generationStatusResId = null,
                 errorMessage = null,
+                errorMessageResId = null,
                 canRetry = target.messages.lastOrNull()?.fromUser == true
             )
         }
@@ -1146,7 +1165,9 @@ class ChatViewModel(
                             activeReferenceImage = null,
                             isGenerating = false,
                             generationStatusLabel = null,
+                            generationStatusResId = null,
                             errorMessage = null,
+                            errorMessageResId = null,
                             canRetry = next.messages.lastOrNull()?.fromUser == true
                         )
                     }
@@ -1161,7 +1182,9 @@ class ChatViewModel(
                             activeReferenceImage = null,
                             isGenerating = false,
                             generationStatusLabel = null,
+                            generationStatusResId = null,
                             errorMessage = null,
+                            errorMessageResId = null,
                             canRetry = false
                         )
                     }
@@ -1184,7 +1207,9 @@ class ChatViewModel(
                 activeReferenceImage = null,
                 isGenerating = false,
                 generationStatusLabel = null,
+                generationStatusResId = null,
                 errorMessage = null,
+                errorMessageResId = null,
                 canRetry = false
             )
         }
@@ -1208,7 +1233,9 @@ class ChatViewModel(
                 activeReferenceImage = null,
                 isGenerating = false,
                 generationStatusLabel = null,
+                generationStatusResId = null,
                 errorMessage = null,
+                errorMessageResId = null,
                 canRetry = false
             )
         }

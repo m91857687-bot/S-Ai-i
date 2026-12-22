@@ -119,6 +119,9 @@ internal fun AttachmentThumbnailCard(
 ) {
     val isDocument = attachment.kind == AttachmentKind.DOCUMENT || attachment.kind == AttachmentKind.ARCHIVE
     val testTag = if (isDocument) "chat_attached_file_chip" else "chat_attached_image_chip"
+    val activeAccent = ElectricBluePalette.adaptiveAccent()
+    val activePrimary = ElectricBluePalette.adaptivePrimary()
+    val activeSuccess = ElectricBluePalette.adaptiveSuccess()
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -127,8 +130,8 @@ internal fun AttachmentThumbnailCard(
             width = 1.dp,
             color = when (attachment.stage) {
                 AttachmentStage.FAILED -> MaterialTheme.colorScheme.error
-                AttachmentStage.READY -> ElectricBluePalette.CyanGlow.copy(alpha = 0.8f)
-                AttachmentStage.PREPARING -> ElectricBluePalette.ElectricBlue.copy(alpha = 0.6f)
+                AttachmentStage.READY -> activeAccent.copy(alpha = 0.8f)
+                AttachmentStage.PREPARING -> activePrimary.copy(alpha = 0.6f)
             }
         ),
         modifier = Modifier
@@ -158,7 +161,7 @@ internal fun AttachmentThumbnailCard(
                         Icon(
                             imageVector = if (attachment.kind == AttachmentKind.ARCHIVE) Icons.Default.FolderZip else Icons.Default.Description,
                             contentDescription = null,
-                            tint = ElectricBluePalette.ElectricBlue,
+                            tint = activePrimary,
                             modifier = Modifier.size(26.dp)
                         )
                         Text(
@@ -212,7 +215,7 @@ internal fun AttachmentThumbnailCard(
                                 .padding(4.dp)
                                 .size(20.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF10B981))
+                                .background(activeSuccess)
                                 .testTag("attachment_ready_badge"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -253,8 +256,7 @@ internal fun AttachmentThumbnailCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(2.dp)
-                        .size(28.dp)
+                        .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .clickable { onRemove(attachment.id) }
                         .testTag("attachment_remove_button"),
@@ -290,7 +292,7 @@ internal fun AttachmentThumbnailCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = when (attachment.stage) {
                     AttachmentStage.FAILED -> MaterialTheme.colorScheme.error
-                    AttachmentStage.READY -> ElectricBluePalette.CyanGlow
+                    AttachmentStage.READY -> activeAccent
                     AttachmentStage.PREPARING -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 maxLines = 1,
@@ -396,7 +398,7 @@ internal fun ChatMessageBubble(
                         Text(
                             text = source.url,
                             style = MaterialTheme.typography.labelSmall,
-                            color = ElectricBluePalette.ElectricBlue,
+                            color = ElectricBluePalette.adaptivePrimary(),
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(10.dp)
@@ -629,7 +631,7 @@ internal fun ChatMessageBubble(
                                 contentDescription = stringResource(
                                     if (isCopied) R.string.action_copied else R.string.action_copy
                                 ),
-                                tint = if (isCopied) ElectricBluePalette.CyanGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (isCopied) ElectricBluePalette.adaptiveAccent() else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -647,7 +649,7 @@ internal fun ChatMessageBubble(
                     Icon(
                         imageVector = Icons.Default.Flag,
                         contentDescription = stringResource(R.string.chat_report_content),
-                        tint = if (reportSubmitted) ElectricBluePalette.CyanGlow else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (reportSubmitted) ElectricBluePalette.adaptiveAccent() else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -789,11 +791,12 @@ internal fun ChatMessageBubble(
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
+                val activeAccent = ElectricBluePalette.adaptiveAccent()
                 savedStatus?.let { status ->
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, ElectricBluePalette.CyanGlow.copy(alpha = 0.45f))
+                        color = ElectricBluePalette.adaptivePrimary().copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.45f))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -803,13 +806,13 @@ internal fun ChatMessageBubble(
                             Icon(
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
-                                tint = ElectricBluePalette.CyanGlow,
+                                tint = activeAccent,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = status,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ElectricBluePalette.CyanGlow,
+                                color = activeAccent,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -820,12 +823,12 @@ internal fun ChatMessageBubble(
             if (reportSubmitted) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.12f)
+                    color = ElectricBluePalette.adaptivePrimary().copy(alpha = 0.12f)
                 ) {
                     Text(
                         text = stringResource(R.string.chat_report_submitted),
                         style = MaterialTheme.typography.labelSmall,
-                        color = ElectricBluePalette.CyanGlow,
+                        color = ElectricBluePalette.adaptiveAccent(),
                         modifier = Modifier
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                             .testTag("chat_report_submitted")
@@ -874,7 +877,7 @@ private fun WebSourcesSection(
             Icon(
                 imageVector = Icons.Default.Language,
                 contentDescription = null,
-                tint = ElectricBluePalette.ElectricBlue,
+                tint = ElectricBluePalette.adaptivePrimary(),
                 modifier = Modifier.size(15.dp)
             )
             Text(
@@ -888,6 +891,8 @@ private fun WebSourcesSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val activeAccent = ElectricBluePalette.adaptiveAccent()
+            val activePrimary = ElectricBluePalette.adaptivePrimary()
             sources.forEach { source ->
                 val hostLabel = remember(source.url) {
                     runCatching {
@@ -900,7 +905,7 @@ private fun WebSourcesSection(
                     interactionSource = interaction,
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, ElectricBluePalette.ElectricBlue.copy(alpha = 0.32f)),
+                    border = BorderStroke(1.dp, activePrimary.copy(alpha = 0.32f)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .interactivePressScale(interaction)
@@ -914,7 +919,7 @@ private fun WebSourcesSection(
                         Icon(
                             imageVector = Icons.Default.Language,
                             contentDescription = null,
-                            tint = ElectricBluePalette.CyanGlow,
+                            tint = activeAccent,
                             modifier = Modifier.size(14.dp)
                         )
                         Column(modifier = Modifier.widthIn(max = 200.dp)) {
@@ -922,7 +927,7 @@ private fun WebSourcesSection(
                                 text = hostLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = ElectricBluePalette.ElectricBlue,
+                                color = activePrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -959,7 +964,7 @@ private fun UserDocumentChip(doc: ChatFileAttachment) {
             Icon(
                 imageVector = if (isZip) Icons.Default.FolderZip else Icons.Default.Description,
                 contentDescription = null,
-                tint = ElectricBluePalette.ElectricBlue,
+                tint = ElectricBluePalette.adaptivePrimary(),
                 modifier = Modifier.size(18.dp)
             )
             Column(modifier = Modifier.weight(1f, fill = false)) {
@@ -995,10 +1000,12 @@ private fun GeneratedFileArtifactCard(
     onShare: () -> Unit
 ) {
     val isZip = file.extension.equals("zip", ignoreCase = true)
+    val activePrimary = ElectricBluePalette.adaptivePrimary()
+    val activeAccent = ElectricBluePalette.adaptiveAccent()
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-        border = BorderStroke(1.dp, ElectricBluePalette.ElectricBlue.copy(alpha = 0.4f)),
+        border = BorderStroke(1.dp, activePrimary.copy(alpha = 0.4f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("chat_generated_file_card")
@@ -1013,14 +1020,14 @@ private fun GeneratedFileArtifactCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.16f),
+                    color = activePrimary.copy(alpha = 0.16f),
                     modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isZip) Icons.Default.FolderZip else Icons.Default.Description,
                             contentDescription = null,
-                            tint = ElectricBluePalette.CyanGlow,
+                            tint = activeAccent,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1164,12 +1171,13 @@ internal fun GeneratingIndicatorBubble(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val dotColor = ElectricBluePalette.adaptiveAccent()
                 listOf(dot1, dot2, dot3).forEach { alpha ->
                     Box(
                         modifier = Modifier
                             .size((6 + alpha * 3).dp)
                             .clip(CircleShape)
-                            .background(ElectricBluePalette.CyanGlow.copy(alpha = alpha))
+                            .background(dotColor.copy(alpha = alpha))
                     )
                 }
             }
@@ -1191,7 +1199,7 @@ internal fun GeneratingIndicatorBubble(
                 Icon(
                     imageVector = Icons.Default.Stop,
                     contentDescription = stringResource(R.string.action_cancel),
-                    tint = ElectricBluePalette.ElectricBlue,
+                    tint = ElectricBluePalette.adaptivePrimary(),
                     modifier = Modifier.size(18.dp)
                 )
             }

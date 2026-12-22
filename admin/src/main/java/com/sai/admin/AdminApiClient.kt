@@ -23,11 +23,17 @@ import java.net.URLEncoder
 interface AdminApiGateway {
     suspend fun fetchOverview(baseUrl: String): AdminOverviewResponse
     suspend fun addOrUpdateWorker(baseUrl: String, payload: AddWorkerPayload): AdminWorkerDto
+    suspend fun toggleWorkerActive(baseUrl: String, workerId: String, isActive: Boolean): AdminWorkerDto?
     suspend fun testWorker(baseUrl: String, workerUrl: String): WorkerProbeState
     suspend fun deleteWorker(baseUrl: String, workerId: String)
     suspend fun updateDistribution(baseUrl: String, payload: UpdateDistributionPayload): AdminDistributionDto
     suspend fun assignUserEcosystem(baseUrl: String, userId: String, ecosystemId: Int)
+    suspend fun banUser(baseUrl: String, userId: String, email: String, reason: String)
+    suspend fun unbanUser(baseUrl: String, userId: String)
+    suspend fun fetchUserConversations(baseUrl: String, userId: String): List<AdminUserConversationDto>
     suspend fun deleteUser(baseUrl: String, userId: String)
+    suspend fun updateAppConfig(baseUrl: String, config: AdminAppConfigDto): AdminAppConfigDto
+    suspend fun resolveReport(baseUrl: String, reportId: String, status: String): AdminReportDto?
 }
 
 class AdminApiClient(
@@ -81,6 +87,24 @@ class AdminApiClient(
             maxUsers = payload.maxUsers,
             notes = payload.notes
         )
+    }
+
+    override suspend fun toggleWorkerActive(
+        baseUrl: String,
+        workerId: String,
+        isActive: Boolean
+    ): AdminWorkerDto? {
+        val target = normalizeBase(baseUrl)
+        val resp = authorizedPost(
+            "$target/v1/admin/workers/toggle",
+            json.encodeToString(ToggleWorkerPayload.serializer(), ToggleWorkerPayload(workerId, isActive))
+        )
+        val raw = resp.bodyAsText()
+        val parsed = runCatching { json.decodeFromString(AdminActionResponse.serializer(), raw) }.getOrNull()
+        if (!resp.status.isSuccess() || parsed?.success == false) {
+            throw IllegalStateException(parsed?.error ?: "تعذر تحديث حالة الووركر (HTTP ${resp.status.value})")
+        }
+        return parsed?.worker
     }
 
     override suspend fun testWorker(baseUrl: String, workerUrl: String): WorkerProbeState {
@@ -155,6 +179,47 @@ class AdminApiClient(
         }
     }
 
+    override suspend fun banUser(baseUrl: String, userId: String, email: String, reason: String) {
+        val target = normalizeBase(baseUrl)
+        val resp = authorizedPost(
+            "$target/v1/admin/users/ban",
+            json.encodeToString(BanUserPayload.serializer(), BanUserPayload(userId = userId, email = email, reason = reason))
+        )
+        val raw = resp.bodyAsText()
+        val parsed = runCatching { json.decodeFromString(AdminActionResponse.serializer(), raw) }.getOrNull()
+        if (!resp.status.isSuccess() || parsed?.success == false) {
+            throw IllegalStateException(parsed?.error ?: "تعذر حظر المستخدم (HTTP ${resp.status.value})")
+        }
+    }
+
+    override suspend fun unbanUser(baseUrl: String, userId: String) {
+        val target = normalizeBase(baseUrl)
+        val resp = authorizedPost(
+            "$target/v1/admin/users/unban",
+            json.encodeToString(UnbanUserPayload.serializer(), UnbanUserPayload(userId = userId))
+        )
+        val raw = resp.bodyAsText()
+        val parsed = runCatching { json.decodeFromString(AdminActionResponse.serializer(), raw) }.getOrNull()
+        if (!resp.status.isSuccess() || parsed?.success == false) {
+            throw IllegalStateException(parsed?.error ?: "تعذر إلغاء حظر المستخدم (HTTP ${resp.status.value})")
+        }
+    }
+
+    override suspend fun fetchUserConversations(
+        baseUrl: String,
+        userId: String
+    ): List<AdminUserConversationDto> {
+        val target = normalizeBase(baseUrl)
+        val encoded = URLEncoder.encode(userId, "UTF-8")
+        val resp = authorizedGet("$target/v1/admin/users/$encoded/conversations")
+        val raw = resp.bodyAsText()
+        val parsed = runCatching { json.decodeFromString(AdminActionResponse.serializer(), raw) }.getOrNull()
+        if (!resp.status.isSuccess() || parsed == null || !parsed.success) {
+            throw IllegalStateException(parsed?.error ?: "تعذر جلب محادثات المستخدم (HTTP ${resp.status.value})")
+        }
+        return parsed.conversations
+    }
+
     override suspend fun deleteUser(baseUrl: String, userId: String) {
         val target = normalizeBase(baseUrl)
         val encoded = URLEncoder.encode(userId, "UTF-8")
@@ -164,6 +229,38 @@ class AdminApiClient(
         if (!resp.status.isSuccess() || parsed?.success == false) {
             throw IllegalStateException(parsed?.error ?: "تعذر حذف الحساب (HTTP ${resp.status.value})")
         }
+    }
+
+    override suspend fun updateAppConfig(baseUrl: String, config: AdminAppConfigDto): AdminAppConfigDto {
+        val target = normalizeBase(baseUrl)
+        val resp = authorizedPost(
+            "$target/v1/admin/app-config",
+            json.encodeToString(AdminAppConfigDto.serializer(), config)
+        )
+        val raw = resp.bodyAsText()
+        val parsed = runCatching { json.decodeFromString(AdminActionResponse.serializer(), raw) }.getOrNull()
+        if (!resp.status.isSuccess() || parsed?.success == false) {
+            throw IllegalStateException(parsed?.error ?: "تعذر تحديث إعدادات التطبيق (HTTP ${resp.status.value})")
+        }
+        return parsed?.appConfig ?: config
+    }
+
+    override suspend fun resolveReport(
+        baseUrl: String,
+        reportId: String,
+        status: String
+    ): AdminReportDto? {
+        val target = normalizeBase(baseUrl)
+        val resp = authorizedPost(
+            "$target/v1/admin/reports/resolve",
+            json.encodeToString(ResolveReportPayload.serializer(), ResolveReportPayload(reportId, status))
+        )
+        val raw = resp.bodyAsText()
+        val parsed = runCatching { json.decodeFromString(AdminActionResponse.serializer(), raw) }.getOrNull()
+        if (!resp.status.isSuccess() || parsed?.success == false) {
+            throw IllegalStateException(parsed?.error ?: "تعذر تحديث حالة البلاغ (HTTP ${resp.status.value})")
+        }
+        return parsed?.report
     }
 
     private suspend fun authorizedGet(url: String): HttpResponse {

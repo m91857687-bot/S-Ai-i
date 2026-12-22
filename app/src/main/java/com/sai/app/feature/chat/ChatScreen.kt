@@ -212,6 +212,13 @@ fun ChatScreen(
         }
     }
 
+    // Clear transient composer modes and local errors when switching or starting a conversation
+    LaunchedEffect(uiState.activeConversationId) {
+        isCreateImageMode = false
+        isWebSearchMode = false
+        localError = null
+    }
+
     // Insert Whisper transcript into the input box so user can review/edit before sending
     LaunchedEffect(uiState.pendingTranscript?.id) {
         val transcript = uiState.pendingTranscript?.text?.trim()
@@ -235,7 +242,7 @@ fun ChatScreen(
                 Icon(
                     imageVector = Icons.Default.Info,
                     contentDescription = null,
-                    tint = ElectricBluePalette.ElectricBlue
+                    tint = ElectricBluePalette.adaptivePrimary()
                 )
             },
             title = {
@@ -298,7 +305,7 @@ fun ChatScreen(
                                 Icon(
                                     imageVector = Icons.Default.Palette,
                                     contentDescription = null,
-                                    tint = ElectricBluePalette.ElectricBlue
+                                    tint = ElectricBluePalette.adaptivePrimary()
                                 )
                             }
                         }
@@ -332,7 +339,7 @@ fun ChatScreen(
                                 Icon(
                                     imageVector = Icons.Default.Language,
                                     contentDescription = null,
-                                    tint = ElectricBluePalette.ElectricBlue
+                                    tint = ElectricBluePalette.adaptivePrimary()
                                 )
                             }
                         }
@@ -366,7 +373,7 @@ fun ChatScreen(
                                 Icon(
                                     imageVector = Icons.Default.Image,
                                     contentDescription = null,
-                                    tint = ElectricBluePalette.ElectricBlue
+                                    tint = ElectricBluePalette.adaptivePrimary()
                                 )
                             }
                         }
@@ -400,7 +407,7 @@ fun ChatScreen(
                                 Icon(
                                     imageVector = Icons.Default.Folder,
                                     contentDescription = null,
-                                    tint = ElectricBluePalette.ElectricBlue
+                                    tint = ElectricBluePalette.adaptivePrimary()
                                 )
                             }
                         }
@@ -549,7 +556,7 @@ fun ChatScreen(
                                 shape = RoundedCornerShape(50),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                                 shadowElevation = 6.dp,
-                                border = BorderStroke(1.dp, ElectricBluePalette.ElectricBlue.copy(alpha = 0.55f)),
+                                border = BorderStroke(1.dp, ElectricBluePalette.adaptivePrimary().copy(alpha = 0.55f)),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .interactivePressScale(scrollInteraction)
@@ -563,7 +570,7 @@ fun ChatScreen(
                                     Icon(
                                         imageVector = Icons.Default.KeyboardArrowDown,
                                         contentDescription = stringResource(R.string.chat_scroll_to_bottom),
-                                        tint = ElectricBluePalette.ElectricBlue,
+                                        tint = ElectricBluePalette.adaptivePrimary(),
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
@@ -585,6 +592,7 @@ fun ChatScreen(
                 val message = activeError ?: stringResource(R.string.chat_retry_hint)
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -630,7 +638,9 @@ fun ChatScreen(
                                     localError = null
                                     onDismissError()
                                 },
-                                modifier = Modifier.testTag("chat_dismiss_error_button")
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("chat_dismiss_error_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
@@ -804,7 +814,7 @@ private fun ChatEmptyHero(
                 Icon(
                     imageVector = Icons.Default.AutoAwesome,
                     contentDescription = null,
-                    tint = ElectricBluePalette.CyanGlow,
+                    tint = ElectricBluePalette.adaptiveAccent(),
                     modifier = Modifier.size(30.dp)
                 )
             }
@@ -908,7 +918,7 @@ private fun QuickPromptChip(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = ElectricBluePalette.ElectricBlue,
+                    tint = ElectricBluePalette.adaptivePrimary(),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -965,8 +975,10 @@ private fun MessageComposer(
             else -> text.isNotBlank()
         }
 
+    val activeAccent = ElectricBluePalette.adaptiveAccent()
+    val activePrimary = ElectricBluePalette.adaptivePrimary()
     val sendContainerColor by animateColorAsState(
-        targetValue = if (canSend) ElectricBluePalette.ElectricBlue else MaterialTheme.colorScheme.surfaceVariant,
+        targetValue = if (canSend) activePrimary else MaterialTheme.colorScheme.surfaceVariant,
         animationSpec = tween(180),
         label = "send_btn_color"
     )
@@ -1038,30 +1050,30 @@ private fun MessageComposer(
                     if (isCreateImageMode) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, ElectricBluePalette.CyanGlow.copy(alpha = 0.7f)),
+                            color = activePrimary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.7f)),
                             modifier = Modifier.testTag("chat_create_image_chip")
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                modifier = Modifier.padding(start = 12.dp, end = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Palette,
                                     contentDescription = null,
-                                    tint = ElectricBluePalette.CyanGlow,
+                                    tint = activeAccent,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = stringResource(R.string.chat_create_image_active),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = ElectricBluePalette.CyanGlow
+                                    color = activeAccent
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .minimumInteractiveComponentSize()
                                         .clip(CircleShape)
                                         .clickable {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1083,30 +1095,30 @@ private fun MessageComposer(
                     if (isWebSearchMode) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, ElectricBluePalette.CyanGlow.copy(alpha = 0.7f)),
+                            color = activePrimary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.7f)),
                             modifier = Modifier.testTag("chat_web_search_chip")
                         ) {
                             Row(
-                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                modifier = Modifier.padding(start = 12.dp, end = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Language,
                                     contentDescription = null,
-                                    tint = ElectricBluePalette.CyanGlow,
+                                    tint = activeAccent,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = stringResource(R.string.chat_web_search_active),
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = ElectricBluePalette.CyanGlow
+                                    color = activeAccent
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .minimumInteractiveComponentSize()
                                         .clip(CircleShape)
                                         .clickable {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1194,7 +1206,7 @@ private fun MessageComposer(
                         imageVector = Icons.Default.Add,
                         contentDescription = stringResource(R.string.chat_tools_open),
                         tint = if (toolsActive) {
-                            ElectricBluePalette.CyanGlow
+                            activeAccent
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         }
@@ -1229,7 +1241,7 @@ private fun MessageComposer(
                         ),
                         tint = when (voiceStage) {
                             VoiceRecordingStage.RECORDING -> MaterialTheme.colorScheme.error
-                            VoiceRecordingStage.TRANSCRIBING -> ElectricBluePalette.CyanGlow
+                            VoiceRecordingStage.TRANSCRIBING -> activeAccent
                             VoiceRecordingStage.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
@@ -1253,7 +1265,7 @@ private fun MessageComposer(
                     ),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(44.dp)
+                        .size(48.dp)
                         .scale(sendScale)
                         .interactivePressScale(sendInteraction)
                         .testTag("chat_send_button")
@@ -1262,7 +1274,7 @@ private fun MessageComposer(
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = ElectricBluePalette.CyanGlow
+                            color = activeAccent
                         )
                     } else {
                         Icon(
@@ -1282,6 +1294,7 @@ private fun ReferenceImageEditChip(
     onClear: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val activeAccent = ElectricBluePalette.adaptiveAccent()
     val thumb by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = target.localPath) {
         value = withContext(Dispatchers.IO) {
             runCatching { BitmapFactory.decodeFile(target.localPath) }.getOrNull()
@@ -1290,12 +1303,12 @@ private fun ReferenceImageEditChip(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = ElectricBluePalette.ElectricBlue.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, ElectricBluePalette.CyanGlow.copy(alpha = 0.7f)),
+        color = ElectricBluePalette.adaptivePrimary().copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.7f)),
         modifier = Modifier.testTag("chat_reference_edit_chip")
     ) {
         Row(
-            modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1312,7 +1325,7 @@ private fun ReferenceImageEditChip(
                 Icon(
                     imageVector = Icons.Default.Edit,
                     contentDescription = null,
-                    tint = ElectricBluePalette.CyanGlow,
+                    tint = activeAccent,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -1320,11 +1333,11 @@ private fun ReferenceImageEditChip(
                 text = stringResource(R.string.chat_edit_image_active),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = ElectricBluePalette.CyanGlow
+                color = activeAccent
             )
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1353,20 +1366,21 @@ private fun VoiceStatusStrip(
     val mins = elapsedSeconds / 60
     val secs = elapsedSeconds % 60
     val formatted = "%02d:%02d".format(mins, secs)
+    val activeAccent = ElectricBluePalette.adaptiveAccent()
 
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (stage == VoiceRecordingStage.RECORDING) {
             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
         } else {
-            ElectricBluePalette.ElectricBlue.copy(alpha = 0.14f)
+            ElectricBluePalette.adaptivePrimary().copy(alpha = 0.14f)
         },
         modifier = Modifier
             .fillMaxWidth()
             .testTag("chat_voice_status_strip")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1385,32 +1399,34 @@ private fun VoiceStatusStrip(
                 )
                 TextButton(
                     onClick = onStopAndTranscribe,
-                    modifier = Modifier.testTag("chat_voice_done_button")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("chat_voice_done_button")
                 ) {
                     Text(stringResource(R.string.chat_voice_stop))
                 }
                 IconButton(
                     onClick = onCancel,
                     modifier = Modifier
-                        .size(28.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("chat_voice_cancel_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = stringResource(R.string.chat_voice_cancel),
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             } else {
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
-                    color = ElectricBluePalette.CyanGlow
+                    color = activeAccent
                 )
                 Text(
                     text = stringResource(R.string.chat_voice_transcribing),
                     style = MaterialTheme.typography.labelMedium,
-                    color = ElectricBluePalette.CyanGlow,
+                    color = activeAccent,
                     modifier = Modifier.weight(1f)
                 )
             }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -118,7 +119,9 @@ fun LegalDocumentDialog(
         confirmButton = {
             Button(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("legal_dialog_close_button")
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("legal_dialog_close_button")
             ) {
                 Text(stringResource(R.string.action_close))
             }
@@ -222,13 +225,18 @@ fun ReportAiContentDialog(
             Button(
                 onClick = { onSubmit(selectedReason, details.trim()) },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.testTag("report_submit_button")
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("report_submit_button")
             ) {
                 Text(stringResource(R.string.chat_report_submit))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
                 Text(stringResource(R.string.action_cancel))
             }
         },
@@ -300,6 +308,7 @@ fun FullscreenImageDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
+                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically

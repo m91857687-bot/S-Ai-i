@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,12 +61,24 @@ fun AdminLoginScreen(
     var gatewayDraft by remember(uiState.gatewayUrl) { mutableStateOf(uiState.gatewayUrl) }
     var gatewayError by remember { mutableStateOf<String?>(null) }
 
+    val invalidUrlMsg = stringResource(R.string.admin_invalid_https_url)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF0095FF).copy(alpha = 0.14f),
+                        Color.Transparent
+                    ),
+                    radius = 900f
+                )
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
             .padding(20.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -169,7 +183,10 @@ fun AdminLoginScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
-                        OutlinedButton(onClick = onRetrySignOut) {
+                        OutlinedButton(
+                            onClick = onRetrySignOut,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
                             Text(stringResource(R.string.admin_sign_out))
                         }
                     }
@@ -180,6 +197,7 @@ fun AdminLoginScreen(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
@@ -221,10 +239,12 @@ fun AdminLoginScreen(
                     OutlinedButton(
                         onClick = {
                             if (!onSaveGatewayUrl(gatewayDraft)) {
-                                gatewayError = "أدخل رابط https:// صحيح"
+                                gatewayError = invalidUrlMsg
                             }
                         },
-                        modifier = Modifier.align(Alignment.End)
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .minimumInteractiveComponentSize()
                     ) {
                         Text(stringResource(R.string.admin_gateway_save))
                     }
@@ -244,6 +264,7 @@ fun AdminLoginScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
+                    .minimumInteractiveComponentSize()
                     .testTag("admin_google_signin_button")
             ) {
                 if (uiState.isLoading || uiState.authState is AdminAuthState.Initializing) {

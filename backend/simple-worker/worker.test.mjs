@@ -397,6 +397,9 @@ const env = {
 
 let lastWhisperPayload = null;
 const OWNER_JWT = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiIxMTExMTExMS0xMTExLTRmMTEtODExMS0xMTExMTExMTExMTEiLCJlbWFpbCI6Im03MDg1Njk5MUBnbWFpbC5jb20ifQ.ownersig";
+let mockBannedUserIds = new Set();
+let mockAppConfig = { maintenance_mode: false, maintenance_message: "التطبيق تحت الصيانة حاليًا.", allow_image_gen: true, allow_web_search: true, allow_file_gen: true, allow_voice: true, global_notice: "" };
+let mockAuthBannedUntil = null;
 const origFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const u = typeof input === "string" ? input : input.url;
@@ -404,18 +407,24 @@ globalThis.fetch = async (input, init) => {
   fetchLog.push({ method, url: u, body: init?.body ? String(init.body) : null });
   if (u.startsWith("https://supabase.test/auth/v1/user")) {
     const auth = init?.headers?.Authorization || init?.headers?.authorization;
-    if (auth === `Bearer ${FAKE_JWT}`) return new Response(JSON.stringify({ id: USER_ID, email: "public@example.com" }), { status: 200 });
+    if (auth === `Bearer ${FAKE_JWT}`) return new Response(JSON.stringify({ id: USER_ID, email: "public@example.com", banned_until: mockAuthBannedUntil }), { status: 200 });
     if (auth === `Bearer ${OWNER_JWT}`) return new Response(JSON.stringify({ id: USER_ID, email: "m70856991@gmail.com" }), { status: 200 });
     return new Response(JSON.stringify({ message: "bad jwt" }), { status: 401 });
   }
-  if (u.startsWith("https://supabase.test/auth/v1/admin/users/") && method === "DELETE") {
+  if (u.startsWith("https://supabase.test/auth/v1/admin/users/") && (method === "DELETE" || method === "PUT")) {
     return new Response(JSON.stringify({}), { status: 200 });
   }
   if (u.includes("/rest/v1/rpc/admin_get_overview_stats")) {
-    return new Response(JSON.stringify({ total_users: 12, active_users_24h: 4, total_workers: 3, enabled_workers: 3 }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ total_users: 12, active_users_24h: 4, active_users_7d: 9, banned_users_count: mockBannedUserIds.size, total_conversations: 45, total_messages: 320, total_requests: 150, failed_requests_24h: 2, open_reports_count: 1, active_workers_count: 3, total_workers: 3, enabled_workers: 3 }), { status: 200, headers: { "content-type": "application/json" } });
   }
   if (u.includes("/rest/v1/rpc/admin_list_users")) {
-    return new Response(JSON.stringify([{ user_id: "99999999-9999-4999-8999-999999999999", email: "user@example.com", ecosystem_id: 2, total_messages: 10 }]), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify([{ user_id: "99999999-9999-4999-8999-999999999999", email: "user@example.com", ecosystem_id: 2, total_messages: 10, request_count: 5, is_banned: mockBannedUserIds.has("99999999-9999-4999-8999-999999999999"), ban_reason: "" }]), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  if (u.includes("/rest/v1/rpc/admin_list_activity")) {
+    return new Response(JSON.stringify([{ request_id: "req-1", user_email: "user@example.com", endpoint: "/v1/orchestrate", status: "COMPLETED", task_summary: "اختبار", models_used: ["@cf/google/gemma-4-26b-a4b-it"], elapsed_ms: 420 }]), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  if (u.includes("/rest/v1/rpc/admin_get_user_conversations")) {
+    return new Response(JSON.stringify([{ id: CONV_ID, title: "محادثة اختبارية", message_count: 2, recent_messages: [{ role: "user", text: "مرحباً", created_at: "2026-12-21T10:00:00Z" }] }]), { status: 200, headers: { "content-type": "application/json" } });
   }
   if (u.includes("/rest/v1/rpc/admin_set_user_ecosystem")) {
     return new Response("null", { status: 200, headers: { "content-type": "application/json" } });
@@ -425,11 +434,50 @@ globalThis.fetch = async (input, init) => {
       { id: "mem-coffee", memory_key: "coffee", content: "يحب القهوة العربية", category: "preference", importance: 3, source: "user" }
     ]), { status: 200, headers: { "content-type": "application/json" } });
   }
-  if (u.startsWith("https://supabase.test/rest/v1/sai_worker_nodes") && method === "POST") {
-    return new Response(JSON.stringify([{ id: "w-1", worker_name: "Worker A", worker_url: "https://w1.workers.dev", ecosystem_id: 1, enabled: true }]), { status: 200, headers: { "content-type": "application/json" } });
+  if (u.startsWith("https://supabase.test/rest/v1/sai_worker_nodes") && (method === "POST" || method === "PATCH")) {
+    const bodyObj = init?.body ? JSON.parse(String(init.body)) : {};
+    return new Response(JSON.stringify([{ id: "w-1", name: bodyObj.name || "Worker A", worker_url: bodyObj.worker_url || "https://w1.workers.dev", ecosystem_id: bodyObj.ecosystem_id || 1, is_active: bodyObj.is_active !== false }]), { status: 200, headers: { "content-type": "application/json" } });
   }
   if (u.startsWith("https://supabase.test/rest/v1/sai_distribution_config") && method === "POST") {
     return new Response(JSON.stringify([{ id: 1, routing_mode: "least_loaded", default_max_users_per_worker: 150, ecosystem_count: 3 }]), { status: 200, headers: { "content-type": "application/json" } });
+  }
+  if (u.startsWith("https://supabase.test/rest/v1/sai_banned_users")) {
+    if (method === "GET") {
+      const mUid = u.match(/user_id=eq\.([^&]+)/);
+      const qUid = mUid ? decodeURIComponent(mUid[1]) : "";
+      const list = mockBannedUserIds.has(qUid) ? [{ reason: "مخالفة شروط الاستخدام" }] : [];
+      return new Response(JSON.stringify(list), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (method === "POST") {
+      const b = init?.body ? JSON.parse(String(init.body)) : {};
+      if (b.user_id && b.is_banned) mockBannedUserIds.add(b.user_id);
+      return new Response(JSON.stringify([b]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (method === "PATCH") {
+      const mUid = u.match(/user_id=eq\.([^&]+)/);
+      if (mUid) mockBannedUserIds.delete(decodeURIComponent(mUid[1]));
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    }
+  }
+  if (u.startsWith("https://supabase.test/rest/v1/sai_app_config")) {
+    if (method === "GET") {
+      return new Response(JSON.stringify([mockAppConfig]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (method === "POST") {
+      const b = init?.body ? JSON.parse(String(init.body)) : {};
+      mockAppConfig = { ...mockAppConfig, ...b };
+      return new Response(JSON.stringify([mockAppConfig]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+  }
+  if (u.startsWith("https://supabase.test/rest/v1/sai_content_reports")) {
+    if (method === "GET") {
+      return new Response(JSON.stringify([{ id: "rep-1", user_email: "public@example.com", reason: "محتوى غير مناسب", status: "open", message_excerpt: "نص تجريبي" }]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (method === "PATCH") {
+      const b = init?.body ? JSON.parse(String(init.body)) : {};
+      return new Response(JSON.stringify([{ id: "rep-1", status: b.status || "resolved", resolved_by: b.resolved_by || "" }]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("[]", { status: 201, headers: { "content-type": "application/json" } });
   }
   if (u.startsWith("https://supabase.test/rest/v1/")) return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
   if (u.startsWith("https://api.alquran.cloud/v1/surah/2/quran-uthmani")) {
@@ -1369,6 +1417,139 @@ try {
     assert.equal(r.status, 200);
     j = await r.json();
     assert.ok(j.webSources.some((s) => s.url === "https://brave.example.com/ai-fast"), "Promise.any race must return Brave winner when Tavily fails");
+  }
+
+  // 41. Admin overview includes monitoring feeds, appConfig, and modelArchitecture; worker toggle & test return single unwrapped objects
+  for (const w of [worker, workerTs]) {
+    mockBannedUserIds.clear();
+    mockAuthBannedUntil = null;
+    mockAppConfig = { maintenance_mode: false, maintenance_message: "التطبيق تحت الصيانة حاليًا.", allow_image_gen: true, allow_web_search: true, allow_file_gen: true, allow_voice: true, global_notice: "" };
+
+    r = await w.fetch(new Request("https://worker.test/v1/admin/overview", {
+      method: "GET", headers: { Authorization: `Bearer ${OWNER_JWT}` }
+    }), adminEnv);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.recentActivity.length, 1);
+    assert.equal(j.reports.length, 1);
+    assert.equal(j.modelArchitecture.routerModel, "@cf/zai-org/glm-4.7-flash");
+    assert.equal(j.appConfig.allow_image_gen, true);
+
+    r = await w.fetch(new Request("https://worker.test/v1/admin/workers/toggle", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OWNER_JWT}` },
+      body: JSON.stringify({ workerId: "w-1", isActive: false })
+    }), adminEnv);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.worker.id, "w-1");
+    assert.equal(j.worker.is_active, false);
+
+    // 42. Admin ban/unban enforces immediate 403 block on /v1/orchestrate and protects owner account
+    r = await w.fetch(new Request("https://worker.test/v1/admin/users/ban", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OWNER_JWT}` },
+      body: JSON.stringify({ userId: USER_ID, reason: "اختبار الحظر" })
+    }), adminEnv);
+    assert.equal(r.status, 400, "Owner must not be able to ban themselves");
+
+    const targetUid = "99999999-9999-4999-8999-999999999999";
+    r = await w.fetch(new Request("https://worker.test/v1/admin/users/ban", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OWNER_JWT}` },
+      body: JSON.stringify({ userId: targetUid, email: "user@example.com", reason: "سلوك مسيء" })
+    }), adminEnv);
+    assert.equal(r.status, 200);
+    assert.equal(mockBannedUserIds.has(targetUid), true);
+
+    // Simulate banned_until on auth token for USER_ID or sai_banned_users hit
+    mockBannedUserIds.add(USER_ID);
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "مرحباً", context: { conversationId: CONV_ID } })
+    }), adminEnv);
+    assert.equal(r.status, 403);
+    j = await r.json();
+    assert.ok(j.error.includes("تم حظر حسابك"));
+    mockBannedUserIds.delete(USER_ID);
+
+    mockAuthBannedUntil = "2099-01-01T00:00:00Z";
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "مرحباً", context: { conversationId: CONV_ID } })
+    }), env);
+    assert.equal(r.status, 403);
+    mockAuthBannedUntil = null;
+
+    r = await w.fetch(new Request("https://worker.test/v1/admin/users/unban", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OWNER_JWT}` },
+      body: JSON.stringify({ userId: targetUid })
+    }), adminEnv);
+    assert.equal(r.status, 200);
+    assert.equal(mockBannedUserIds.has(targetUid), false);
+
+    // 43. Live app-config enforces maintenance_mode (503) and feature switches (allow_image_gen=false)
+    r = await w.fetch(new Request("https://worker.test/v1/admin/app-config", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OWNER_JWT}` },
+      body: JSON.stringify({ maintenance_mode: true, maintenance_message: "صيانة مجدولة", allow_image_gen: false, allow_web_search: true, allow_file_gen: true, allow_voice: true })
+    }), adminEnv);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.appConfig.maintenance_mode, true);
+
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "مرحباً", context: { conversationId: CONV_ID } })
+    }), adminEnv);
+    assert.equal(r.status, 503);
+    j = await r.json();
+    assert.ok(j.error.includes("صيانة مجدولة"));
+
+    // Disable maintenance, keep allow_image_gen=false
+    await w.fetch(new Request("https://worker.test/v1/admin/app-config", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OWNER_JWT}` },
+      body: JSON.stringify({ maintenance_mode: false, allow_image_gen: false, allow_web_search: true, allow_file_gen: true, allow_voice: true })
+    }), adminEnv);
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "ارسم قطة في الفضاء", forceImageMode: true, context: { conversationId: CONV_ID } })
+    }), adminEnv);
+    assert.equal(r.status, 403);
+
+    // 44. User report submission + admin report resolve + inspect user conversations
+    r = await w.fetch(new Request("https://worker.test/v1/reports", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ conversationId: CONV_ID, messageId: 123, reason: "معلومة خاطئة", details: "تفاصيل", messageExcerpt: "نص الرد" })
+    }), adminEnv);
+    assert.equal(r.status, 200);
+
+    r = await w.fetch(new Request("https://worker.test/v1/admin/reports/resolve", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OWNER_JWT}` },
+      body: JSON.stringify({ reportId: "rep-1", status: "resolved" })
+    }), adminEnv);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.report.status, "resolved");
+
+    r = await w.fetch(new Request(`https://worker.test/v1/admin/users/${targetUid}/conversations`, {
+      method: "GET", headers: { Authorization: `Bearer ${OWNER_JWT}` }
+    }), adminEnv);
+    assert.equal(r.status, 200);
+    j = await r.json();
+    assert.equal(j.conversations.length, 1);
+    assert.equal(j.conversations[0].title, "محادثة اختبارية");
+
+    // 45. Non-blocking sai_request_runs telemetry logs via ctx.waitUntil
+    await w.fetch(new Request("https://worker.test/v1/admin/app-config", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${OWNER_JWT}` },
+      body: JSON.stringify({ maintenance_mode: false, allow_image_gen: true, allow_web_search: true, allow_file_gen: true, allow_voice: true })
+    }), adminEnv);
+    fetchLog.length = 0;
+    const waitPromises = [];
+    r = await w.fetch(new Request("https://worker.test/v1/orchestrate", {
+      method: "POST", headers: { "content-type": "application/json", Authorization: `Bearer ${FAKE_JWT}` },
+      body: JSON.stringify({ requestId: REQ_ID, conversationId: CONV_ID, userMessage: "ما هي عاصمة اليابان؟", context: { conversationId: CONV_ID } })
+    }), adminEnv, { waitUntil: (p) => waitPromises.push(p) });
+    assert.equal(r.status, 200);
+    await Promise.all(waitPromises);
+    assert.ok(fetchLog.some((x) => x.method === "POST" && x.url.includes("/rest/v1/sai_request_runs")), "Orchestrate must log telemetry run to sai_request_runs");
   }
 
   console.log("S AI V2 TOOL-AGENT WORKER PASSED ALL TESTS!");

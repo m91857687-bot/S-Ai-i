@@ -28,10 +28,35 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.luminance
+
 object ElectricBluePalette {
     val CyanGlow = Color(0xFF00E5FF)
     val ElectricBlue = Color(0xFF0095FF)
     val DeepBlue = Color(0xFF2962FF)
+    val LightModeAccent = Color(0xFF006BE6)
+    val SuccessGreenDark = Color(0xFF22C55E)
+    val SuccessGreenLight = Color(0xFF0E8A44)
+
+    @Composable
+    fun adaptiveAccent(): Color {
+        val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+        return if (isLight) LightModeAccent else CyanGlow
+    }
+
+    @Composable
+    fun adaptivePrimary(): Color {
+        val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+        return if (isLight) LightModeAccent else ElectricBlue
+    }
+
+    @Composable
+    fun adaptiveSuccess(): Color {
+        val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+        return if (isLight) SuccessGreenLight else SuccessGreenDark
+    }
 }
 
 @Composable

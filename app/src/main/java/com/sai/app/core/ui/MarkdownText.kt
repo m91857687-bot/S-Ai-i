@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -91,6 +94,7 @@ import com.sai.app.R
 import kotlinx.coroutines.delay
 
 private val LINK_BLUE = Color(0xFF1E88E5)
+private val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrains_mono, FontWeight.Normal))
 
 private sealed interface MarkdownBlock {
     data class Paragraph(val text: String) : MarkdownBlock
@@ -283,13 +287,18 @@ private fun CodeBlockCard(
                         editInstruction = ""
                         onRequestCodeEdit(language, code, instruction)
                     },
-                    modifier = Modifier.testTag("code_edit_send_button")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("code_edit_send_button")
                 ) {
                     Text(stringResource(R.string.chat_edit_code_send))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEditDialog = false }) {
+                TextButton(
+                    onClick = { showEditDialog = false },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
@@ -317,7 +326,7 @@ private fun CodeBlockCard(
                     text = language.ifBlank { "code" }.lowercase(),
                     style = MaterialTheme.typography.labelMedium,
                     color = Color(0xFF79C0FF),
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = JetBrainsMonoFamily
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -390,7 +399,7 @@ private fun CodeBlockCard(
             Text(
                 text = highlighted,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = JetBrainsMonoFamily,
                     fontSize = 13.sp,
                     lineHeight = 20.sp
                 ),
@@ -454,14 +463,14 @@ private fun MarkdownTableCard(
                     Text(
                         text = stringResource(R.string.chat_table_label),
                         style = MaterialTheme.typography.labelMedium,
-                        color = ElectricBluePalette.ElectricBlue,
+                        color = ElectricBluePalette.adaptivePrimary(),
                         fontWeight = FontWeight.SemiBold
                     )
                     AnimatedVisibility(visible = cellCopied) {
                         Text(
                             text = stringResource(R.string.chat_table_cell_copied),
                             style = MaterialTheme.typography.labelSmall,
-                            color = ElectricBluePalette.CyanGlow,
+                            color = ElectricBluePalette.adaptiveAccent(),
                             fontWeight = FontWeight.Medium
                         )
                     }
@@ -630,7 +639,12 @@ private fun InteractiveTableDialog(
                 .testTag("interactive_table_dialog"),
             color = MaterialTheme.colorScheme.background
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -882,7 +896,9 @@ private fun InlineMarkdownText(
                         pendingUrl = null
                         runCatching { uriHandler.openUri(url) }
                     },
-                    modifier = Modifier.testTag("link_dialog_open_button")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("link_dialog_open_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
@@ -896,13 +912,18 @@ private fun InlineMarkdownText(
                             clipboard.setText(AnnotatedString(url))
                             pendingUrl = null
                         },
-                        modifier = Modifier.testTag("link_dialog_copy_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("link_dialog_copy_button")
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.link_action_copy))
                     }
-                    TextButton(onClick = { pendingUrl = null }) {
+                    TextButton(
+                        onClick = { pendingUrl = null },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
                         Text(stringResource(R.string.action_cancel))
                     }
                 }
@@ -1095,7 +1116,7 @@ private fun parseInlineMarkdown(
                 if (end > idx + 1) {
                     pushStyle(
                         SpanStyle(
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMonoFamily,
                             background = inlineCodeBackground,
                             fontSize = 14.sp
                         )

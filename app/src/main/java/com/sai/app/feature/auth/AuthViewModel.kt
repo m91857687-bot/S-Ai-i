@@ -91,12 +91,14 @@ class AuthViewModel(
                                 sessionState = session,
                                 isSigningIn = false,
                                 awaitingOAuthCallback = false,
-                                errorMessage = null
+                                errorMessage = null,
+                                errorMessageResId = null
                             )
                             is AuthSessionState.RefreshError -> current.copy(
                                 sessionState = session,
                                 isSigningIn = false,
-                                errorMessage = session.message
+                                errorMessage = session.message,
+                                errorMessageResId = null
                             )
                             is AuthSessionState.Initializing -> current.copy(
                                 sessionState = session
@@ -116,7 +118,8 @@ class AuthViewModel(
                 it.copy(
                     isSigningIn = false,
                     awaitingOAuthCallback = false,
-                    errorMessage = "إعدادات Supabase غير مكتملة بعد."
+                    errorMessage = null,
+                    errorMessageResId = R.string.login_not_configured
                 )
             }
             return
@@ -127,7 +130,8 @@ class AuthViewModel(
             it.copy(
                 isSigningIn = true,
                 awaitingOAuthCallback = true,
-                errorMessage = null
+                errorMessage = null,
+                errorMessageResId = null
             )
         }
 
@@ -141,7 +145,8 @@ class AuthViewModel(
                     it.copy(
                         isSigningIn = false,
                         awaitingOAuthCallback = false,
-                        errorMessage = t.message ?: "تعذر بدء تسجيل الدخول عبر Google."
+                        errorMessage = t.message ?: "تعذر بدء تسجيل الدخول عبر Google.",
+                        errorMessageResId = null
                     )
                 }
             }
